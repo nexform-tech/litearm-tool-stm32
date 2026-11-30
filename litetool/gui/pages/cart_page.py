@@ -27,7 +27,7 @@ from litetool import pose_math
 from litetool.gui.i18n_ui import (TrButton, TrCheckBox, TrLabel, tr_items,
                                   tr_tooltip)
 from litetool.gui.pages.common import (LockBanner, PoseInput, group, hint, note,
-                                       row, spin)
+                                       row)
 
 #: 平移步长（mm）/ 旋转步长（度）—— 下拉框里显示的就是它。
 TRANS_STEPS = (1, 5, 10, 50)
@@ -44,16 +44,17 @@ def _jog_label(axis: str, sign: int, kind: str) -> str:
 class CartPage(QWidget):
     tcp_req = pyqtSignal()
     ik_req = pyqtSignal(list, object)        # pose, q_seed|None
-    movep = pyqtSignal(list, float)          # pose, speed
-    movel = pyqtSignal(list, float)          # pose, speed
+    #: 速度不再由本页携带 —— 主窗口统一下发整机页的全局速度（issue #54）。
+    movep = pyqtSignal(list)                 # pose
+    movel = pyqtSignal(list)                 # pose
     #: 就绪姿态（关节空间 movej；主窗口负责按轴数裁剪并走 movej 闸门）
-    ready_req = pyqtSignal(float)            # speed
-    #: 点动一步：axis, kind(translate/rotate), amount(SI), frame(base/tool), speed, gen
-    jog_step = pyqtSignal(str, str, float, str, float, int)
+    ready_req = pyqtSignal()
+    #: 点动一步：axis, kind(translate/rotate), amount(SI), frame(base/tool), gen
+    jog_step = pyqtSignal(str, str, float, str, int)
     #: 受控停止点动（movej 到当前关节角；旁路，不排队）
     stop_req = pyqtSignal()
 
-    def __init__(self, settings, parent=None):
+    def __init__(self, parent=None):
         super().__init__(parent)
         self._online = False
         self._busy = False
@@ -155,19 +156,16 @@ class CartPage(QWidget):
 
         # ---------------- 目标位姿（movel/movep 与 ik 共用同一组输入） ----------------
         self.pose = PoseInput()
-        self.speed = spin(0.01, settings.speed_max_ui, settings.default_speed, 0.05)
         self.btn_mp = TrButton("下发 movep")
         tr_tooltip(self.btn_mp,
                    "关节空间插值到目标位姿；不是直线，不需要笛卡尔规划。")
-        self.btn_mp.clicked.connect(lambda: self.movep.emit(self.pose.value(),
-                                                            self.speed.value()))
+        self.btn_mp.clicked.connect(lambda: self.movep.emit(self.pose.value()))
         self.btn_ml = TrButton("下发 movel（直线）")
         tr_tooltip(
             self.btn_ml,
             "固件笛卡尔直线：末端沿起点→目标直线运动，姿态 slerp。\n"
             "到位判据 6mm / 0.03rad；需要固件支持 LITEARM_CART_PLAN。")
-        self.btn_ml.clicked.connect(lambda: self.movel.emit(self.pose.value(),
-                                                            self.speed.value()))
+        self.btn_ml.clicked.connect(lambda: self.movel.emit(self.pose.value()))
         self.btn_ik = TrButton("求解 IK（只算不动）")
         self.btn_ik.clicked.connect(self._emit_ik)
         self.seed_cb = TrCheckBox("用当前实测关节角作 IK 种子")
@@ -178,11 +176,11 @@ class CartPage(QWidget):
 
         g_tgt = group("目标位姿（movel / movep 与 ik 共用这组数值）",
                       self.pose,
-                      row(TrLabel("速度倍率 (0..1)"), self.speed,
-                          self.btn_mp, self.btn_ml),
+                      row(self.btn_mp, self.btn_ml),
                       row(self.btn_ik, self.seed_cb),
                       self.ik_out,
-                      note("move_p：固件后台 IK → S 曲线 → 按 TCP 到位判定。"
+                      note("运动速度统一由整机页的全局速度控制。"
+                           "move_p：固件后台 IK → S 曲线 → 按 TCP 到位判定。"
                            "move_l：固件笛卡尔直线规划（需 LITEARM_CART_PLAN）。"
                            "ik：只求解不动臂；种子恒为**模型 7 轴**（与关节数解耦）。"))
 
@@ -266,8 +264,8 @@ class CartPage(QWidget):
         for b in self._jog_buttons:
             b.setEnabled(jog_can)
         self.btn_stop.setEnabled(self._jog_active or self._jog_in_flight)
-        # 速度/步长/坐标系是输入，不是动作：始终可编辑（同关节页）
-        for w in (self.speed, self.frame, self.trans_step, self.rot_step):
+        # 步长/坐标系是输入，不是动作：始终可编辑（同关节页）
+        for w in (self.frame, self.trans_step, self.rot_step):
             w.setEnabled(True)
         self.pose.setEnabled(True)
 
@@ -307,8 +305,7 @@ class CartPage(QWidget):
         self._jog_in_flight = True
         self.jog_status.setText(i18n.tr("点动 {button} …",
                                        button=_jog_label(axis, sign, kind)))
-        self.jog_step.emit(axis, kind, amount, self.frame.currentData(),
-                           self.speed.value(), gen)
+        self.jog_step.emit(axis, kind, amount, self.frame.currentData(), gen)
 
     def jog_result(self, gen: int, res):
         """主窗口在一步点动的任务结束后回调（GUI 线程）；`res=None` 表示被闸门拒绝。"""
@@ -398,4 +395,4 @@ class CartPage(QWidget):
 
     def _emit_ready(self):
         """发出就绪姿态请求；裁剪目标与闸门都在主窗口（与关节页同一条路径）。"""
-        self.ready_req.emit(self.speed.value())
+        self.ready_req.emit()

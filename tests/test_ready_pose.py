@@ -32,10 +32,9 @@ def test_7j_sends_the_full_ready_pose(app):
     page = _page(7)
     try:
         got = []
-        page.movej.connect(lambda q, s: got.append((q, s)))
+        page.movej.connect(lambda q: got.append(q))
         page.btn_ready.click()
-        assert got and got[0][0] == list(READY_POSE)
-        assert got[0][1] == pytest.approx(settings_mod.Settings.load(None).default_speed)
+        assert got == [list(READY_POSE)]
         assert page.mj_row.value() == list(READY_POSE), "目标框要同步显示"
     finally:
         page.close()
@@ -46,7 +45,7 @@ def test_1j_and_3j_are_trimmed(app):
         page = _page(n)
         try:
             got = []
-            page.movej.connect(lambda q, s: got.append(q))
+            page.movej.connect(lambda q: got.append(q))
             page.btn_ready.click()
             assert got == [expected]
         finally:
@@ -68,7 +67,7 @@ def test_cart_page_exposes_the_ready_pose(app):
     """issue #42：笛卡尔页也要能一键回就绪姿态，且同样受运动闸门约束。"""
     from litetool.gui.pages.cart_page import CartPage
 
-    page = CartPage(settings_mod.Settings.load(None))
+    page = CartPage()
     try:
         page.set_online(True)
         page.set_armed(True)
@@ -77,9 +76,9 @@ def test_cart_page_exposes_the_ready_pose(app):
         assert page.btn_ready.isEnabled()
 
         got = []
-        page.ready_req.connect(got.append)
+        page.ready_req.connect(lambda: got.append(True))
         page.btn_ready.click()
-        assert got == [pytest.approx(page.speed.value())]
+        assert got == [True]
 
         page.set_armed(False)
         assert not page.btn_ready.isEnabled()

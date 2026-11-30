@@ -51,7 +51,7 @@ three navigation groups on the left + a collapsible log at the bottom.
 | | **Logs** | Structured JSONL: live view / filter by level, category and text / raw-record detail / history read-back across restarts / export JSONL |
 | | **Faults** | Per-axis fault reasons (`0x51` on demand when `flags` bit11 is set) + flags + `drop_hold`; all 7 axes on one screen, reason and action in separate columns |
 | Operate | **Machine** | Enable / disable / reset / clear faults / home / global speed / park / read state / reset reason |
-| | **Joints** | `move_j` / `move_js` / single-joint `move_mit` / whole-arm `move_mit_all`; one-click ready pose `[0, 0.5, 0, -1, 0, 0.6, 0]` (trimmed/padded to the axis count); explicit `movej` takeover |
+| | **Joints** | `move_j` / `move_js` / single-joint `move_mit` / whole-arm `move_mit_all`; live measured angles and [Fill from current angles]; one-click ready pose `[0, 0.5, 0, -1, 0, 0.6, 0]` (trimmed/padded to the axis count); explicit `movej` takeover. Target boxes are re-synced to the final measured position after home and Cartesian moves (a joint-page `movej` leaves a freshly typed target untouched) |
 | | **Cartesian** | Read TCP / `ik` solve / `move_p` / `movel` (straight line) / base- or tool-frame jog (hold to run, release to stop) / controlled stop / one-click ready pose (the same joint-space `movej` path as the joint page) |
 | | **Zero-G** | Hand-guiding (keep-alive is maintained by the SDK background thread; this tool sends no heartbeat frames) |
 | | **Gripper** | LiteGrip (Linux only): connect / enable / open / close / grasp / zero-torque stop / telemetry / calibration / write zero |
@@ -61,6 +61,18 @@ three navigation groups on the left + a collapsible log at the bottom.
 | | **Activation** | Read the device license record (UID / state / customer id / issue date); online registration to activate an unactivated arm (`0x2F` / `0x3F`) |
 | | **Firmware upgrade** | USB DFU (`0483:DF11`): pick and inspect an image (version / size / address range / SHA / holes), disarm and enter the ROM bootloader — or start from a board already sitting in it — flash with read-back verification, progress / cancel / result |
 | | **Settings** | Interface language: follow the system / 简体中文 / English; applies immediately without restart and is remembered per machine |
+
+### Global speed
+
+The Machine page has one **global speed** (0..100%, applied with [Apply]) and it is the only
+speed control. Every motion that carries a speed parameter sends it directly as `value/100`
+(0..1.0) — `movej` (including both ready-pose buttons), `move_p`, `movel`, and jog. The Joints
+and Cartesian pages have no speed fields of their own. The startup value comes from
+`config.yaml`'s `default_speed` (0.2 → 20%, a slow start). The firmware's own `0x21` governor
+(1.5.1+, `min(sp, value/100)`) stays in place as a hardware-side cap. Because `0x21` has no
+readback and the firmware governor survives host sessions, the tool re-writes it on connect,
+reset, and disable so a percentage left by a previous session cannot silently cap every move.
+At 0% the tool refuses motion instead of sending a zero-speed trajectory.
 
 ### Interface language
 
@@ -85,7 +97,7 @@ whether the UI is actually wired to it).
 | `enable` / `disable` / `reset` / `clear_faults` | Machine page (the last three ask for confirmation) |
 | `emergency_stop` | Top bar ⛔ emergency stop (**queue-jumping** path, see "Safety model") |
 | `home` | Machine page [Home] (confirmation + Δq hint) |
-| `set_speed` | Machine page global speed (0..100 integer percent) |
+| `set_speed` | Machine page global speed (0..100 integer percent; sent directly as each motion's speed parameter, see "Global speed") |
 | `park` / `set_motion_mode` | Machine page [Park]. The firmware only recognizes `mode=0` (park); other values return ACK without changing the mode, so no useless knob is exposed |
 | `movej` | Joints page (Δq confirmation above the threshold) |
 | `move_js` | Joints page, single shot (the page states the 0.1 s watchdog semantics) |
@@ -412,12 +424,15 @@ python3 -m pytest          # 689 passed (all offline, no hardware required)
 2b. **3D**: after connecting, open the 3D page → the model matches the overview q; no 20 Hz stepping during motion/drag; unplug the serial cable → the frame freezes with a notice; 1J bench → empty state; iso/front/side/tool presets and grid/axes toggles work.
 3. **Basic control** (the magnets will engage; support the arm):
    - [ ] [Home] is not clickable before unlocking; it becomes clickable after ticking the unlock
-   - [ ] `enable` → ACK; `disable` / clear faults / reset / global speed take effect
+   - [ ] `enable` → ACK; `disable` / clear faults / reset / global speed take effect; set the global speed to 50% and confirm a ready pose is sent with sp=0.5
    - [ ] Emergency stop → mode=EMERGENCY, FAULT lamp on; the unlock is retracted; `enable` is refused; `reset` → back to INIT, all lamps off, still locked
-4. **Motion commands** (start slow, sp=0.1):
+4. **Motion commands** (start at 10–20%):
    - [ ] `move_j` to current + 0.1 rad → small motion, arrives
    - [ ] `move_j` with a delta > 0.5 rad → Δq confirmation; cancelling sends nothing
    - [ ] [Ready pose] fills the target with `[0, 0.5, 0, -1, 0, 0.6, 0]` and sends it through the same confirmation
+   - [ ] After [Home], the Joints page target boxes show the final measured position, not the old ready pose
+   - [ ] Edit a Joints target, then click [Fill from current angles] → the boxes are replaced by the latest measured angles; typing is never overwritten by the live refresh
+   - [ ] Connect after a previous session set the global speed to 10%: the log shows a governor sync and motions are no longer capped at 10%
    - [ ] Cartesian page [Read current TCP pose] returns a value; [Solve IK] returns 7 numbers; a small `move_p` arrives
    - [ ] Cartesian page [Ready pose] sends the same trimmed ready pose through the `movej` gate
    - [ ] Hold a jog direction for ~1 s → several small steps; release → the arm stops and holds; [Stop jog] also holds
@@ -516,7 +531,9 @@ YAML, and the UI). Values follow firmware `params.c` and `flash_store.c apply_lo
   (red).
 - **1.5.1 (2026-09-08)**: control frequency 400→300 Hz. The host is unaffected: the state stream
   is still 100 Hz. **Speed semantics (L5 governor)**: the Machine-page slider is a global cap;
-  actual speed = min(move_j's sp, slider value). HOME no longer silently rewrites the global
+  actual speed = min(move_j's sp, slider value). The tool sends the slider percentage directly as
+  the motion's speed (see "Global speed"), so the slider alone sets every motion and the firmware
+  cap stays as the hardware bound. HOME no longer silently rewrites the global
   speed; `sp>1.0` is explicitly rejected by the firmware with `ERR 0x02`. The KIN_BENCH reply
   includes the LINK diagnostic line (crc/ovf/rfdrop/txfail).
 - **1.5.2**: M6b motor timeout protection (`RID_TIMEOUT=9`). The monitor err column shows 13 as

@@ -9,7 +9,6 @@ pytest.importorskip("PyQt5")
 pytest.importorskip("pyqtgraph")
 pytest.importorskip("numpy")
 
-from litetool import settings as settings_mod        # noqa: E402
 from litetool.gui.pages.cart_page import CartPage    # noqa: E402
 from litetool.gui.pages.machine_page import MachinePage  # noqa: E402
 
@@ -24,7 +23,7 @@ def _app():
 
 def _cart():
     _app()
-    return CartPage(settings_mod.Settings.load(None))
+    return CartPage()
 
 
 def _machine():
@@ -32,12 +31,11 @@ def _machine():
     return MachinePage()
 
 
-def test_cart_speed_editable_but_move_gated():
+def test_cart_move_gated_but_readonly_actions_available():
     p = _cart()
     p.set_online(True)
     p.set_armed(False)
     p.set_busy(False)
-    assert p.speed.isEnabled()          # 输入
     assert not p.btn_mp.isEnabled()     # 执行
     assert p.btn_tcp.isEnabled()        # 只读
     assert p.btn_ik.isEnabled()         # 纯计算

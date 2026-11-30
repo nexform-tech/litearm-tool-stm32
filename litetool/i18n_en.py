@@ -154,6 +154,15 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
                                                    '\n'
                                                    'Send now?',
  '[WARN] 故障详情不可用: {text}': '[WARN] Fault details unavailable: {text}',
+ '[WARN] 故障锁存快照：mode={mode} enabled={enabled} '
+ 'flags=0x{flags:04X}[{names}] joint_fault=0x{joint_fault:04X} '
+ '断轴={axes} 原因={reasons}': '[WARN] Fault latch snapshot: mode={mode} enabled={enabled} '
+                          'flags=0x{flags:04X}[{names}] joint_fault=0x{joint_fault:04X} '
+                          'fault_axes={axes} reasons={reasons}',
+ '[WARN] 故障详情 0x51：fault_tick={tick} cause={cause} '
+ '断轴={axes} 原因={reasons} drop_hold={drop}': '[WARN] Fault detail 0x51: fault_tick={tick} cause={cause} '
+                                           'fault_axes={axes} reasons={reasons} '
+                                           'drop_hold={drop}',
  '确认清故障 clear_faults': 'Confirm clear faults (clear_faults)',
  '清除故障锁存。若臂处于使能态，被锁轴会重新出力。{axes}\n\n确认下发？': 'Clear the fault latch. If the arm is enabled, latched axes will '
                                             're-energize.{axes}\n'

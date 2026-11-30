@@ -63,7 +63,7 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '日志': 'Log',
  '结构化 JSONL：实时/筛选/历史回读/导出': 'Structured JSONL: live / filter / history read-back / export',
  '整机': 'Whole arm',
- '使能/复位/清故障/回零/限速/park': 'Enable/reset/clear faults/home/speed limit/park',
+ '使能/复位/清故障/回零/全局速度/park': 'Enable/reset/clear faults/home/global speed/park',
  '故障': 'Faults',
  '当前故障/原因/处置/事件历史/诊断包': 'Current faults/causes/remedies/event history/diagnostics bundle',
  '关节': 'Joint',
@@ -103,7 +103,7 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '\n\n当前各轴: {q}': '\n\nCurrent axes: {q}',
  '读故障详情': 'Read fault details',
  '\n\n将被恢复出力的轴: {axes}': '\n\nAxes to re-energize: {axes}',
- '全局限速 {percent}%': 'Global speed limit {percent}%',
+ '全局速度 {percent}%（所有运动按此比例缩放）': 'Global speed {percent}% (all motions are scaled by this factor)',
  '读状态': 'Read status',
  '读 TCP': 'Read TCP',
  '读 TCP（movel 后）': 'Read TCP (after movel)',
@@ -131,6 +131,8 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '[WARN] 拒绝 {op} — 未连接': '[WARN] {op} rejected — not connected',
  '[WARN] 拒绝 {op} — FAULT/急停锁存中，先 [清故障] 或 [复位]': '[WARN] {op} rejected — FAULT/emergency stop latched; [Clear '
                                                 'faults] or [Reset] first',
+ '[WARN] 拒绝 {op} — 全局速度倍率为 0%（先把整机页倍率调高）': '[WARN] {op} rejected — global speed factor is 0% (raise it '
+                                                        'on the Machine page first)',
  '[WARN] 拒绝 {op} — 运动未解锁（先勾选顶栏的确认项）': '[WARN] {op} rejected — motion not unlocked (check the confirmation '
                                       'box in the top bar first)',
  '[WARN] 急停：已丢弃 {n} 条排队中的命令': '[WARN] Emergency stop: dropped {n} queued commands',
@@ -1437,17 +1439,21 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '臂级控制': 'Arm-level control',
  '应用': 'Apply',
  'park（静止保持用全刚度）': 'park (full stiffness for stationary hold)',
- '全局调速器（0..100 整数百分比）': 'Global speed governor (integer percent, 0..100)',
+ '全局速度倍率（0..100%）': 'Global speed factor (0..100%)',
  '读取状态 GET_STATUS': 'Read status GET_STATUS',
  '链路与启动信息': 'Link and boot info',
- '实际速度 = min(单条 movej 的 speed, 本值)。注意这里是百分比：填 1 就是 1% 速度（爬行），不是 0..1 倍率。': 'Actual speed = min(speed of each '
-                                                                           'movej, this value). Note this is '
-                                                                           'a percentage: 1 means 1% speed '
-                                                                           '(crawl), not a 0..1 multiplier.',
+ '点 [应用] 后生效：所有带速度参数的运动会按本倍率缩放，'
+ '实际速度 = 各页速度 × 本值/100。'
+ '例：本值 50% 时，就绪姿态 0.20 → 实际 0.10；100% 保持原速。'
+ '固件 1.5.1+ 同时按本值封顶。': 'Takes effect after [Apply]: every motion with a speed '
+                             'parameter is scaled by this factor; actual speed = page '
+                             'speed × this value / 100. Example: at 50%, the ready pose '
+                             '0.20 runs at 0.10; 100% keeps the original speed. '
+                             'Firmware 1.5.1+ also caps at this value.',
  '固件开机签名里的 IWDG 标注 —— 若为 iwdg-rst 说明上电是看门狗复位，排查完再动臂。': 'IWDG marker in the firmware boot signature — if it '
                                                        'shows iwdg-rst, the last power-up was a watchdog '
                                                        'reset; finish troubleshooting before moving the arm.',
- '限速': 'Speed limit',
+ '倍率': 'Factor',
  '⚠ 急停锁存中 —— 仅 [复位 reset] 可退出 EMERGENCY（固件 1.5.0/M3：失能不再解除锁存）': '⚠ Emergency stop latched — only [reset] can '
                                                                 'exit EMERGENCY (firmware 1.5.0/M3: disable '
                                                                 'no longer clears the latch)',

@@ -76,6 +76,11 @@ class MainWindow(QMainWindow):
             override=language, ui_languages=ui_languages, platform=sys.platform)
         self._armed = False
         self._fault_blocked = False
+        #: 整机页全局速度倍率（已应用值）。所有带 speed 的轨迹命令在**下发前**
+        #: 乘这个系数 —— 固件的 0x21 调速器只封顶（min），单靠它时"滑块 50% +
+        #: 就绪姿态 sp=0.20"仍按 0.20 跑，现场会以为没生效（2026-11-30 反馈）。
+        #: 乘完再下发：有效速度 = sp × 倍率，固件仍会再按同一个倍率封顶。
+        self._speed_percent = 100
         self._n = 0
         self._connected = False
         self._upgrading = False          # 固件升级中：连接/解锁一律禁用
@@ -203,7 +208,7 @@ class MainWindow(QMainWindow):
         self._add_page("capture", "采集", "固件 300Hz 控制拍采集与导出", CapturePage())
         self._add_page("log", "日志", "结构化 JSONL：实时/筛选/历史回读/导出",
                        LogPage(self.slog))
-        self._add_page("machine", "整机", "使能/复位/清故障/回零/限速/park",
+        self._add_page("machine", "整机", "使能/复位/清故障/回零/全局速度/park",
                        MachinePage())
         self._add_page("fault", "故障", "当前故障/原因/处置/事件历史/诊断包",
                        FaultPage())
@@ -720,6 +725,10 @@ class MainWindow(QMainWindow):
             self._log(i18n.tr("[WARN] 拒绝 {op} — 运动未解锁（先勾选顶栏的确认项）",
                               op=op))
             return True
+        if self._speed_percent <= 0:
+            self._log(i18n.tr(
+                "[WARN] 拒绝 {op} — 全局速度倍率为 0%（先把整机页倍率调高）", op=op))
+            return True
         return False
 
     # ================= 急停 =================
@@ -1014,8 +1023,25 @@ class MainWindow(QMainWindow):
             QMessageBox.Cancel) == QMessageBox.Ok
 
     def _on_set_speed(self, percent: int):
-        self._submit(i18n.tr("全局限速 {percent}%", percent=percent),
-                     lambda arm: arm.set_speed(int(percent)), self._after_simple)
+        """应用整机页全局速度倍率：主机侧按倍率缩放，再下发固件封顶值。
+
+        ⚠ 固件 `0x21` 的语义是 `min(命令 sp, percent/100)` —— 只封顶、不缩放。
+        只发 `0x21` 时"滑块 50% + 就绪姿态 sp=0.20"仍按 0.20 跑，现场会认为
+        没生效。主机侧再乘一遍：有效速度 = sp × 倍率；固件再 min 一次结果不变。
+        """
+        percent = max(0, min(100, int(percent)))
+        self._speed_percent = percent
+        self._submit(i18n.tr("全局速度 {percent}%（所有运动按此比例缩放）",
+                             percent=percent),
+                     lambda arm: arm.set_speed(percent), self._after_simple)
+
+    @property
+    def _speed_scale(self) -> float:
+        return self._speed_percent / 100.0
+
+    def _scale_speed(self, speed: float) -> float:
+        """按全局倍率缩放单条轨迹的 speed（只降不升）。"""
+        return max(0.0, min(1.0, float(speed) * self._speed_scale))
 
     def _on_status_now(self):
         def done(res):
@@ -1050,6 +1076,7 @@ class MainWindow(QMainWindow):
         st = self.worker.state
         if not self._delta_ok("movej", st.q if st is not None else None, qs):
             return
+        speed = self._scale_speed(speed)
         if supersede and self.worker.busy:
             # 旁路写帧：在途的 move_l(wait=True) 会把所有者线程占住，排队等于等它走完。
             ok, why = self.worker.takeover_movej(qs, speed)
@@ -1147,6 +1174,7 @@ class MainWindow(QMainWindow):
     def _on_movep(self, pose, speed):
         if self._motion_denied("movep"):
             return
+        speed = self._scale_speed(speed)
         cur = self.pages["cart"]._tcp
         if cur is None:
             # 没有基线就判不了幅度。与其放行，不如顺手读一次 TCP 再回来判 ——
@@ -1184,6 +1212,7 @@ class MainWindow(QMainWindow):
     def _on_movel(self, pose, speed):
         if self._motion_denied("movel"):
             return
+        speed = self._scale_speed(speed)
         cur = self.pages["cart"]._tcp
         if cur is None:
             self._log(i18n.tr("[INFO] 尚无当前位姿基线，先读一次 TCP 再判幅度"))
@@ -1236,6 +1265,7 @@ class MainWindow(QMainWindow):
         if self._motion_denied(i18n.tr("点动 {axis}", axis=axis)):
             self.pages["cart"].jog_result(gen, None)
             return
+        speed = self._scale_speed(speed)
 
         def fn(arm):
             tcp = arm.get_tcp().value

@@ -87,8 +87,57 @@ def test_speed_and_park_reach_sdk(win):
     w._on_set_speed(35)
     assert pump(app, lambda: calls_of(arm, "set_speed"))
     assert calls_of(arm, "set_speed")[0][1] == 35
+    assert w._speed_percent == 35
     w.pages["machine"].park_req.emit()
     assert pump(app, lambda: calls_of(arm, "park"))
+
+
+def test_global_speed_scales_movej_and_ready_pose(win, monkeypatch):
+    """整机页倍率必须真正缩小下发速度 —— 固件只封顶，现场会以为没生效。"""
+    from PyQt5.QtWidgets import QMessageBox
+    w, arm, app = win
+    monkeypatch.setattr("litetool.gui.main_window.QMessageBox.warning",
+                        lambda *a, **k: QMessageBox.Ok)
+    w._on_set_speed(50)
+    assert pump(app, lambda: calls_of(arm, "set_speed"))
+    w._on_movej([0.0] * 7, 0.4)
+    assert pump(app, lambda: calls_of(arm, "movej"))
+    assert calls_of(arm, "movej")[0][1] == ([0.0] * 7, pytest.approx(0.2))
+
+    arm.calls.clear()
+    w.pages["cart"].btn_ready.click()
+    assert pump(app, lambda: calls_of(arm, "movej"))
+    _q, speed = calls_of(arm, "movej")[0][1]
+    assert speed == pytest.approx(0.1)      # 笛卡尔页默认 0.2 × 50%
+
+
+def test_global_speed_scales_movep_and_jog(win, monkeypatch):
+    from PyQt5.QtWidgets import QMessageBox
+    w, arm, app = win
+    monkeypatch.setattr("litetool.gui.main_window.QMessageBox.warning",
+                        lambda *a, **k: QMessageBox.Ok)
+    w._on_set_speed(50)
+    assert pump(app, lambda: calls_of(arm, "set_speed"))
+    w._on_movep([0.30, 0.0, 0.35, 3.1416, 0.0, 0.0], 0.4)
+    assert pump(app, lambda: calls_of(arm, "move_p"))
+    assert calls_of(arm, "move_p")[0][1][1] == pytest.approx(0.2)
+
+    arm.calls.clear()
+    w._on_jog_step("X", "translate", 0.005, "base", 0.4, 1)
+    assert pump(app, lambda: calls_of(arm, "move_l"))
+    _pose, speed, _wait = calls_of(arm, "move_l")[0][1]
+    assert speed == pytest.approx(0.2)
+
+
+def test_global_speed_zero_blocks_motion(win):
+    w, arm, app = win
+    w._on_set_speed(0)
+    assert pump(app, lambda: calls_of(arm, "set_speed"))
+    w._on_movej([0.0] * 7, 0.2)
+    app.processEvents()
+    time.sleep(0.05)
+    app.processEvents()
+    assert not calls_of(arm, "movej")
 
 
 def test_status_now_reports_metrics(win):

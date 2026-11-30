@@ -51,7 +51,7 @@ three navigation groups on the left + a collapsible log at the bottom.
 | | **Logs** | Structured JSONL: live view / filter by level, category and text / raw-record detail / history read-back across restarts / export JSONL |
 | | **Faults** | Per-axis fault reasons (`0x51` on demand when `flags` bit11 is set) + flags + `drop_hold`; all 7 axes on one screen, reason and action in separate columns |
 | Operate | **Machine** | Enable / disable / reset / clear faults / home / global speed factor / park / read state / reset reason |
-| | **Joints** | `move_j` / `move_js` / single-joint `move_mit` / whole-arm `move_mit_all`; one-click ready pose `[0, 0.5, 0, -1, 0, 0.6, 0]` (trimmed/padded to the axis count); explicit `movej` takeover |
+| | **Joints** | `move_j` / `move_js` / single-joint `move_mit` / whole-arm `move_mit_all`; live measured angles and the effective move speed (page speed × global factor); one-click ready pose `[0, 0.5, 0, -1, 0, 0.6, 0]` (trimmed/padded to the axis count); explicit `movej` takeover. Target boxes are re-synced to the final measured position after home and Cartesian moves (a joint-page `movej` leaves a freshly typed target untouched) |
 | | **Cartesian** | Read TCP / `ik` solve / `move_p` / `movel` (straight line) / base- or tool-frame jog (hold to run, release to stop) / controlled stop / one-click ready pose (the same joint-space `movej` path as the joint page) |
 | | **Zero-G** | Hand-guiding (keep-alive is maintained by the SDK background thread; this tool sends no heartbeat frames) |
 | | **Gripper** | LiteGrip (Linux only): connect / enable / open / close / grasp / zero-torque stop / telemetry / calibration / write zero |
@@ -68,8 +68,10 @@ The Machine page has one **global speed factor** (0..100%, applied with [Apply])
 sending, the tool multiplies the speed parameter of every motion that carries one — `movej`
 (including both ready-pose buttons), `move_p`, `movel`, and jog — by `factor/100`. The slider
 alone therefore changes the motion speed; 100% is neutral. The firmware's own `0x21` governor
-(1.5.1+, `min(sp, factor/100)`) stays in place as a hardware-side cap. At 0% the tool refuses
-motion instead of sending a zero-speed
+(1.5.1+, `min(sp, factor/100)`) stays in place as a hardware-side cap. Because `0x21` has no
+readback and the firmware governor survives host sessions, the tool re-writes it on connect,
+reset, and disable so a percentage left by a previous session cannot silently cap every move.
+At 0% the tool refuses motion instead of sending a zero-speed
 trajectory.
 
 ### Interface language
@@ -428,6 +430,8 @@ python3 -m pytest          # 689 passed (all offline, no hardware required)
    - [ ] `move_j` to current + 0.1 rad → small motion, arrives
    - [ ] `move_j` with a delta > 0.5 rad → Δq confirmation; cancelling sends nothing
    - [ ] [Ready pose] fills the target with `[0, 0.5, 0, -1, 0, 0.6, 0]` and sends it through the same confirmation
+   - [ ] After [Home], the Joints page target boxes show the final measured position, not the old ready pose
+   - [ ] Connect after a previous session set the global factor to 10%: the log shows a governor sync and the Joints speed field takes effect again
    - [ ] Cartesian page [Read current TCP pose] returns a value; [Solve IK] returns 7 numbers; a small `move_p` arrives
    - [ ] Cartesian page [Ready pose] sends the same trimmed ready pose through the `movej` gate
    - [ ] Hold a jog direction for ~1 s → several small steps; release → the arm stops and holds; [Stop jog] also holds

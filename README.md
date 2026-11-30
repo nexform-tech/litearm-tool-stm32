@@ -51,8 +51,8 @@ three navigation groups on the left + a collapsible log at the bottom.
 | | **Logs** | Structured JSONL: live view / filter by level, category and text / raw-record detail / history read-back across restarts / export JSONL |
 | | **Faults** | Per-axis fault reasons (`0x51` on demand when `flags` bit11 is set) + flags + `drop_hold`; all 7 axes on one screen, reason and action in separate columns |
 | Operate | **Machine** | Enable / disable / reset / clear faults / home / global speed / park / read state / reset reason |
-| | **Joints** | `move_j` / `move_js` / single-joint `move_mit` / whole-arm `move_mit_all`; live measured angles and [Fill from current angles]; one-click ready pose `[0, 0.5, 0, -1, 0, 0.6, 0]` (trimmed/padded to the axis count); explicit `movej` takeover. Target boxes are re-synced to the final measured position after home and Cartesian moves (a joint-page `movej` leaves a freshly typed target untouched) |
-| | **Cartesian** | Read TCP / `ik` solve / `move_p` / `movel` (straight line) / base- or tool-frame jog (hold to run, release to stop) / controlled stop / one-click ready pose (the same joint-space `movej` path as the joint page) |
+| | **Joints** | `move_j` / `move_js` / single-joint `move_mit` / whole-arm `move_mit_all`; one-click ready pose `[0, 0.5, 0, -1, 0, 0.6, 0]` (trimmed/padded to the axis count); explicit `movej` takeover |
+| | **Cartesian** | Read TCP / `ik` solve / `move_p` / `movel` (straight line) / base- or tool-frame step jog (click = one full step, hold = keep stepping, explicit stop) / controlled stop / one-click ready pose (the same joint-space `movej` path as the joint page) |
 | | **Zero-G** | Hand-guiding (keep-alive is maintained by the SDK background thread; this tool sends no heartbeat frames) |
 | | **Gripper** | LiteGrip (Linux only): connect / enable / open / close / grasp / zero-torque stop / telemetry / calibration / write zero |
 | Tuning | **Parameters** | Joint parameters and the 0x26/0x27/0x28 feed-forward family: read back / edit and send / ff_mask / batch import-export / persist to flash / factory reset |
@@ -103,7 +103,7 @@ whether the UI is actually wired to it).
 | `move_js` | Joints page, single shot (the page states the 0.1 s watchdog semantics) |
 | `send_mit` / `send_mit_all` | Joints page, single joint / whole arm, single frame |
 | `move_p` | Cartesian page (pose-magnitude confirmation above the threshold) |
-| `move_l` | Cartesian page [movel] and hold-to-run jog (requires firmware `LITEARM_CART_PLAN`) |
+| `move_l` | Cartesian page [movel] and step jog (one click completes one step; requires firmware `LITEARM_CART_PLAN`) |
 | `ik` | Cartesian page [Solve IK] (computes only, never moves; the seed may be the current measured angles) |
 | `get_tcp` | Cartesian page [Read current TCP pose], Overview |
 | `get_state` | 100 Hz continuous feed (status strip + overview table + plot) |
@@ -182,10 +182,13 @@ The tool covers only the operator-intent layer the firmware cannot enforce:
    tool provides no continuous stream.
 7. **Jog / movel.** Both need the firmware's cartesian planner (`LITEARM_CART_PLAN`); when the
    connect-time probe says no (or is silent), the buttons stay grey and the page says why.
-   Jog steps read the **measured** TCP each time (no integration): hold a direction to keep
-   stepping, release to void the chain; releasing while a step is in flight sends a controlled
-   stop (`movej` to the current measured joint angles) through the same write-only bypass as the
-   emergency stop. The stop frame is **not** an ACK — the log says "frame sent", never "stopped".
+   Jog steps read the **measured** TCP each time (no integration). A click completes one full
+   step; holding keeps sending steps; releasing stops further steps but lets the step already in
+   flight finish. [Stop jog] immediately voids the in-flight plan by writing a `movej` to the
+   current measured joint angles through the same write-only bypass as the emergency stop. The
+   stop frame is **not** an ACK — the log says "frame sent", never "stopped". A step the firmware
+   cannot plan (IK failure / limit) is rejected before the arm moves, and the page suggests a
+   smaller step.
    The [Movej takeover] checkbox writes a `movej` bypass frame that voids an in-flight cartesian
    plan; if the in-flight command is another `movej`, the SDK still waits for its original target
    (firmware already changed course), which the UI states in the log.
@@ -435,7 +438,7 @@ python3 -m pytest          # 689 passed (all offline, no hardware required)
    - [ ] Connect after a previous session set the global speed to 10%: the log shows a governor sync and motions are no longer capped at 10%
    - [ ] Cartesian page [Read current TCP pose] returns a value; [Solve IK] returns 7 numbers; a small `move_p` arrives
    - [ ] Cartesian page [Ready pose] sends the same trimmed ready pose through the `movej` gate
-   - [ ] Hold a jog direction for ~1 s → several small steps; release → the arm stops and holds; [Stop jog] also holds
+   - [ ] Click a jog direction once (50 mm step) → exactly one full step completes; hold ~1 s → several steps; release → the current step finishes and no further step starts; [Stop jog] stops immediately
    - [ ] `movel` a 10 mm straight line → arrives; the page refreshes TCP after the motion
    - [ ] On firmware without `LITEARM_CART_PLAN` (or a silent probe) the jog/movel buttons stay grey and the page states why
    - [ ] Joints page `move_mit`, single frame, single joint, small magnitude

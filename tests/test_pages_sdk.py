@@ -92,7 +92,7 @@ def test_joint_movej_does_not_overwrite_a_fresh_target(win, monkeypatch):
     monkeypatch.setattr("litetool.gui.main_window.QMessageBox.warning",
                         lambda *a, **k: QMessageBox.Ok)
     w.pages["joint"].mj_row.set_value([1.0] * 7)
-    w._on_movej([0.0] * 7, 0.2)
+    w._on_movej([0.0] * 7)
     assert pump(app, lambda: calls_of(arm, "movej"))
     time.sleep(0.05)
     app.processEvents()
@@ -134,7 +134,7 @@ def test_connect_syncs_firmware_governor_when_idle(win):
     w.worker._state = make_state(n=7, mode=0, flags=0)      # INIT / disabled
     w._tick()
     assert pump(app, lambda: calls_of(arm, "set_speed"))
-    assert calls_of(arm, "set_speed")[0][1] == 100
+    assert calls_of(arm, "set_speed")[0][1] == 20          # default_speed 0.2 → 20%
 
 
 def test_governor_sync_waits_while_joints_move(win):
@@ -161,59 +161,59 @@ def test_governor_sync_after_arm_holds_still(win):
         w.worker._state = st
         w._tick()
     assert pump(app, lambda: calls_of(arm, "set_speed"))
-    assert calls_of(arm, "set_speed")[0][1] == 100
+    assert calls_of(arm, "set_speed")[0][1] == 20
 
 
-def test_global_speed_updates_joint_effective_label(win):
+def test_global_speed_default_is_a_low_start(win):
+    """整机页默认速度来自 config 的 default_speed（0.2 → 20%），不是全速。"""
     w, arm, app = win
-    w._on_set_speed(50)
-    assert pump(app, lambda: any(c[1] == 50 for c in calls_of(arm, "set_speed")))
-    text = w.pages["joint"].eff_lbl.text()
-    assert "0.100" in text and "50%" in text
+    assert w._speed_percent == 20
+    assert w.pages["machine"].speed.value() == 20
+    assert w.pages["machine"].speed_lbl.text() == "20%"
 
 
-def test_global_speed_scales_movej_and_ready_pose(win, monkeypatch):
-    """整机页倍率必须真正缩小下发速度 —— 固件只封顶，现场会以为没生效。"""
+def test_global_speed_is_the_movej_speed(win, monkeypatch):
+    """issue #54：全局百分比就是 movej 的 speed，不再乘页面速度。"""
     from PyQt5.QtWidgets import QMessageBox
     w, arm, app = win
     monkeypatch.setattr("litetool.gui.main_window.QMessageBox.warning",
                         lambda *a, **k: QMessageBox.Ok)
     w._on_set_speed(50)
     assert pump(app, lambda: calls_of(arm, "set_speed"))
-    w._on_movej([0.0] * 7, 0.4)
+    w._on_movej([0.0] * 7)
     assert pump(app, lambda: calls_of(arm, "movej"))
-    assert calls_of(arm, "movej")[0][1] == ([0.0] * 7, pytest.approx(0.2))
+    assert calls_of(arm, "movej")[0][1] == ([0.0] * 7, pytest.approx(0.5))
 
     arm.calls.clear()
     w.pages["cart"].btn_ready.click()
     assert pump(app, lambda: calls_of(arm, "movej"))
     _q, speed = calls_of(arm, "movej")[0][1]
-    assert speed == pytest.approx(0.1)      # 笛卡尔页默认 0.2 × 50%
+    assert speed == pytest.approx(0.5)
 
 
-def test_global_speed_scales_movep_and_jog(win, monkeypatch):
+def test_global_speed_is_the_movep_and_jog_speed(win, monkeypatch):
     from PyQt5.QtWidgets import QMessageBox
     w, arm, app = win
     monkeypatch.setattr("litetool.gui.main_window.QMessageBox.warning",
                         lambda *a, **k: QMessageBox.Ok)
     w._on_set_speed(50)
     assert pump(app, lambda: calls_of(arm, "set_speed"))
-    w._on_movep([0.30, 0.0, 0.35, 3.1416, 0.0, 0.0], 0.4)
+    w._on_movep([0.30, 0.0, 0.35, 3.1416, 0.0, 0.0])
     assert pump(app, lambda: calls_of(arm, "move_p"))
-    assert calls_of(arm, "move_p")[0][1][1] == pytest.approx(0.2)
+    assert calls_of(arm, "move_p")[0][1][1] == pytest.approx(0.5)
 
     arm.calls.clear()
-    w._on_jog_step("X", "translate", 0.005, "base", 0.4, 1)
+    w._on_jog_step("X", "translate", 0.005, "base", 1)
     assert pump(app, lambda: calls_of(arm, "move_l"))
     _pose, speed, _wait = calls_of(arm, "move_l")[0][1]
-    assert speed == pytest.approx(0.2)
+    assert speed == pytest.approx(0.5)
 
 
 def test_global_speed_zero_blocks_motion(win):
     w, arm, app = win
     w._on_set_speed(0)
     assert pump(app, lambda: calls_of(arm, "set_speed"))
-    w._on_movej([0.0] * 7, 0.2)
+    w._on_movej([0.0] * 7)
     app.processEvents()
     time.sleep(0.05)
     app.processEvents()
@@ -232,9 +232,9 @@ def test_movej_reaches_sdk(win, monkeypatch):
     w, arm, app = win
     monkeypatch.setattr("litetool.gui.main_window.QMessageBox.warning",
                         lambda *a, **k: QMessageBox.Ok)
-    w._on_movej([0.0] * 7, 0.25)
+    w._on_movej([0.0] * 7)
     assert pump(app, lambda: calls_of(arm, "movej"))
-    assert calls_of(arm, "movej")[0][1] == ([0.0] * 7, 0.25)
+    assert calls_of(arm, "movej")[0][1] == ([0.0] * 7, pytest.approx(0.2))
 
 
 def test_cart_ready_pose_reaches_sdk(win, monkeypatch):
@@ -284,7 +284,7 @@ def test_movep_reaches_sdk(win, monkeypatch):
     w, arm, app = win
     monkeypatch.setattr("litetool.gui.main_window.QMessageBox.warning",
                         lambda *a, **k: QMessageBox.Ok)
-    w._on_movep([0.30, 0.0, 0.35, 3.1416, 0.0, 0.0], 0.2)
+    w._on_movep([0.30, 0.0, 0.35, 3.1416, 0.0, 0.0])
     assert pump(app, lambda: calls_of(arm, "move_p"))
 
 

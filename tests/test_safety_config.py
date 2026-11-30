@@ -1,8 +1,8 @@
 """config.yaml 的健壮性 —— 坏值不得变成"全部 move_j 被固件拒绝"或 GUI 槽内异常。
 
 背景 (2026-09-13 评审): `Settings.load` 只做 key 白名单, 不校验类型/范围 ——
-  - `speed_max_ui: 30` 会让运动页允许 30 倍速, 固件对 sp>1.0 一律回 ERR 0x02(不静默钳),
-    用户只看到"被固件拒绝", 无从判断是配置问题;
+  - `default_speed: 30` 会让整机页滑块变成 3000%，固件对 sp>1.0 一律回
+    ERR 0x02(不静默钳), 用户只看到"被固件拒绝", 无从判断是配置问题;
   - `confirm_threshold` 填成字符串时 `plan_motion` 抛 TypeError, 发生在 Qt 槽内 ——
     PyQt5 默认对槽内未捕获异常 abort(), GUI 直接崩溃(恰好发生在用户即将下发运动时)。
 """
@@ -20,15 +20,16 @@ def _load(tmp_path, body: str):
 
 
 def test_valid_config_applied(tmp_path):
-    s = _load(tmp_path, "confirm_threshold: 0.25\nspeed_max_ui: 0.5\n")
+    s = _load(tmp_path, "confirm_threshold: 0.25\ndefault_speed: 0.5\n")
     assert s.confirm_threshold == pytest.approx(0.25)
-    assert s.speed_max_ui == pytest.approx(0.5)
+    assert s.default_speed == pytest.approx(0.5)
 
 
 @pytest.mark.parametrize("body,field", [
-    ("speed_max_ui: 30\n", "speed_max_ui"),        # 倍率写成百分数
-    ("speed_max_ui: 0\n", "speed_max_ui"),
-    ("speed_max_ui: -1\n", "speed_max_ui"),
+    ("default_speed: 30\n", "default_speed"),        # 百分比写成 30 而不是 0.3
+    ("default_speed: 0\n", "default_speed"),         # 0% 会拒绝所有运动
+    ("default_speed: -1\n", "default_speed"),
+    ("default_speed: 0.001\n", "default_speed"),     # 四舍五入到 0%
     ("confirm_threshold: 0\n", "confirm_threshold"),
     ("confirm_threshold: -0.5\n", "confirm_threshold"),
     ("temp_alert_c: 0\n", "temp_alert_c"),
@@ -41,7 +42,7 @@ def test_out_of_range_falls_back_to_default(tmp_path, body, field):
 
 
 @pytest.mark.parametrize("body,field", [
-    ("speed_max_ui: fast\n", "speed_max_ui"),
+    ("default_speed: fast\n", "default_speed"),
     ("confirm_threshold: '0.5'\n", "confirm_threshold"),
     ("confirm_threshold: [1]\n", "confirm_threshold"),
     ("mit_kd_default: null\n", "mit_kd_default"),
@@ -54,7 +55,7 @@ def test_wrong_type_falls_back_to_default(tmp_path, body, field):
 
 
 def test_broken_yaml_falls_back(tmp_path):
-    s = _load(tmp_path, "speed_max_ui: [unclosed\n")
+    s = _load(tmp_path, "default_speed: [unclosed\n")
     assert s == S.Settings()
 
 

@@ -1,4 +1,4 @@
-"""整机页 —— 臂级命令：使能/失能/复位/清故障/回零 + 全局速度倍率 + park + 读状态。
+"""整机页 —— 臂级命令：使能/失能/复位/清故障/回零 + 全局速度 + park + 读状态。
 
 对应 SDK：`enable` `disable` `reset` `clear_faults` `home` `set_speed` `park`
 `set_motion_mode` `get_status_now` `last_reset_reason`。
@@ -59,12 +59,11 @@ class MachinePage(QWidget):
         self.btn_park = TrButton("park（静止保持用全刚度）")
         self.btn_park.clicked.connect(self.park_req.emit)
         g_speed = group(
-            "全局速度倍率（0..100%）",
-            row(TrLabel("倍率"), self.speed, self.speed_lbl, self.btn_speed, self.btn_park),
-            note("点 [应用] 后生效：所有带速度参数的运动会按本倍率缩放，"
-                 "实际速度 = 各页速度 × 本值/100。"
-                 "例：本值 50% 时，就绪姿态 0.20 → 实际 0.10；100% 保持原速。"
-                 "固件 1.5.1+ 同时按本值封顶。"),
+            "全局速度（0..100%）",
+            row(TrLabel("速度"), self.speed, self.speed_lbl, self.btn_speed, self.btn_park),
+            note("点 [应用] 后生效：这是所有运动的唯一速度，"
+                 "实际下发 speed = 本值/100（0..1.0），适用于 movej、两个就绪姿态、"
+                 "move_p、movel 与点动。0% 不下发运动；固件 1.5.1+ 同时按本值封顶。"),
         )
 
         self.btn_status = TrButton("读取状态 GET_STATUS")
@@ -151,6 +150,10 @@ class MachinePage(QWidget):
     def set_metrics(self, drops: int, fps: float, reset_reason):
         self._metrics = (drops, fps, reset_reason)
         self.reset_lbl.setText("—" if reset_reason is None else str(reset_reason))
+
+    def set_speed_percent(self, percent: int):
+        """主窗口按 config 的 `default_speed` 注入启动值（0.2 → 20%）。"""
+        self.speed.setValue(max(0, min(100, int(percent))))
 
     def retranslate(self):
         self.update_from(self._st)

@@ -9,9 +9,8 @@ confirm_threshold: 0.5
 pose_confirm_pos: 0.05
 pose_confirm_rot: 0.30
 
-# move_j 默认速度倍率 (0.01 ~ speed_max_ui)，低速起步。
+# 启动时的全局速度 (0.01 ~ 1.0)：整机页滑块初始值 = 本值 × 100%，低速起步。
 default_speed: 0.2
-speed_max_ui: 1.0
 
 # move_mit 默认参数
 mit_kp_default: 30.0

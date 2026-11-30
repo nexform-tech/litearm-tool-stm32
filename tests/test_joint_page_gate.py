@@ -40,7 +40,6 @@ def test_inputs_editable_while_locked():
     assert p.mj_row.isEnabled()
     assert p.js_q.isEnabled()
     assert p.ma_q.isEnabled()
-    assert p.mj_speed.isEnabled()
 
 
 def test_buttons_enabled_when_armed():
@@ -77,12 +76,25 @@ def test_fill_from_keeps_current_angle_live_after_seeding():
     assert p.cur_lbl.text() == "—"
 
 
-def test_effective_speed_follows_global_factor():
+def test_fill_button_copies_the_last_measured_angles():
+    """issue #54：显式按钮把最近一帧实测角灌进目标框；刷新不参与覆盖。"""
+    from types import SimpleNamespace
     p = _page()
-    p.mj_speed.setValue(0.4)
-    p.set_global_speed(50)
-    assert "0.200" in p.eff_lbl.text()
-    assert "50%" in p.eff_lbl.text()
+    p.set_online(True)
+    assert not p.btn_fill.isEnabled(), "还没有状态帧时没有可填的角度"
+    p.fill_from(SimpleNamespace(n=7, q=[0.1 * i for i in range(7)]))
+    assert p.btn_fill.isEnabled()
+    p.mj_row.set_value([5.0] * 7)              # 用户输入
+    p.js_q.set_value([6.0] * 7)
+    latest = [0.2 * i for i in range(7)]
+    p.fill_from(SimpleNamespace(n=7, q=latest))
+    assert p.mj_row.value() == [5.0] * 7, "状态刷新不能覆盖用户输入"
+    p.btn_fill.click()
+    assert p.mj_row.value() == pytest.approx(latest)
+    assert p.js_q.value() == pytest.approx(latest)
+
+    p.set_online(False)
+    assert not p.btn_fill.isEnabled(), "离线后没有实测数据可填"
 
 
 def test_reconnect_reseeds():

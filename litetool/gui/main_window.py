@@ -79,14 +79,13 @@ class MainWindow(QMainWindow):
             override=language, ui_languages=ui_languages, platform=sys.platform)
         self._armed = False
         self._fault_blocked = False
-        #: 整机页全局速度倍率（已应用值）。所有带 speed 的轨迹命令在**下发前**
-        #: 乘这个系数 —— 固件的 0x21 调速器只封顶（min），单靠它时"滑块 50% +
-        #: 就绪姿态 sp=0.20"仍按 0.20 跑，现场会以为没生效（2026-11-30 反馈）。
-        #: 乘完再下发：有效速度 = sp × 倍率，固件仍会再按同一个倍率封顶。
-        self._speed_percent = 100
+        #: 整机页全局速度（已应用值，0..100）。所有带 speed 的运动在**下发时**
+        #: 直接使用 percent/100 —— 页面上不再有第二套速度输入（issue #54）。
+        #: 初始值来自 config.yaml 的 default_speed（默认 0.2 → 20%），保持低速起步。
+        self._speed_percent = max(1, min(100, int(round(float(settings.default_speed) * 100))))
         #: 连接/复位/失能后是否还要把固件调速器对齐到 `_speed_percent`。
         #: `0x21` **没有读回命令**，而固件里的调速器跨主机会话保持 —— 上次会话
-        #: 留下的低百分比会让新会话里关节页的速度倍率看起来完全无效
+        #: 留下的低百分比会让新会话里整机页的全局速度看起来完全无效
         #: （2026-11-30 现场反馈：复测时设的 10% 一直留在固件里）。
         self._speed_sync_pending = False
         self._speed_sync_prev_q = None
@@ -220,12 +219,13 @@ class MainWindow(QMainWindow):
                        LogPage(self.slog))
         self._add_page("machine", "整机", "使能/复位/清故障/回零/全局速度/park",
                        MachinePage())
+        self.pages["machine"].set_speed_percent(self._speed_percent)
         self._add_page("fault", "故障", "当前故障/原因/处置/事件历史/诊断包",
                        FaultPage())
         self._add_page("joint", "关节", "movej / move_js / move_mit",
                        JointPage(self._settings))
         self._add_page("cart", "笛卡尔", "get_tcp / ik / move_p",
-                       CartPage(self._settings))
+                       CartPage())
         self._add_page("zerog", "零重力", "拖动示教（保活由 SDK 维持）", ZeroGPage())
         # Windows 包不装 litegrip：导航项直接把限制写在名字上，别让用户点进去
         # 才发现连接按钮是灰的（issue #44）。
@@ -335,8 +335,7 @@ class MainWindow(QMainWindow):
         self.pages["fault"].cmd.connect(self._on_ctrl_cmd)
         self.pages["fault"].diag_req.connect(self._copy_diagnostics)
         j.movej.connect(self._on_movej)
-        j.movej_takeover.connect(
-            lambda qs, sp: self._on_movej(qs, sp, supersede=True))
+        j.movej_takeover.connect(lambda qs: self._on_movej(qs, supersede=True))
         j.move_js.connect(self._on_move_js)
         j.mit_one.connect(self._on_mit_one)
         j.mit_all.connect(self._on_mit_all)
@@ -748,7 +747,7 @@ class MainWindow(QMainWindow):
             return True
         if self._speed_percent <= 0:
             self._log(i18n.tr(
-                "[WARN] 拒绝 {op} — 全局速度倍率为 0%（先把整机页倍率调高）", op=op))
+                "[WARN] 拒绝 {op} — 全局速度为 0%（先把整机页速度调高）", op=op))
             return True
         return False
 
@@ -1053,27 +1052,24 @@ class MainWindow(QMainWindow):
             QMessageBox.Cancel) == QMessageBox.Ok
 
     def _on_set_speed(self, percent: int):
-        """应用整机页全局速度倍率：主机侧按倍率缩放，再下发固件封顶值。
+        """应用整机页全局速度 —— 所有带速度的运动都以它为唯一来源（issue #54）。
 
-        ⚠ 固件 `0x21` 的语义是 `min(命令 sp, percent/100)` —— 只封顶、不缩放。
-        只发 `0x21` 时"滑块 50% + 就绪姿态 sp=0.20"仍按 0.20 跑，现场会认为
-        没生效。主机侧再乘一遍：有效速度 = sp × 倍率；固件再 min 一次结果不变。
+        主机侧不再乘任何页面速度：下发时直接把 percent/100 作为 SDK 的 speed 参数
+        （`movej`、两个就绪姿态、`move_p`、`movel`、点动）。同一个百分比仍写给固件
+        `0x21` 调速器，保留为硬件侧封顶；它没有读回命令，所以连接/复位/失能后
+        仍需重新对齐。
         """
         percent = max(0, min(100, int(percent)))
         self._speed_percent = percent
         self._speed_sync_pending = False        # 这次命令本身就是对齐
-        self.pages["joint"].set_global_speed(percent)
-        self._submit(i18n.tr("全局速度 {percent}%（所有运动按此比例缩放）",
+        self._submit(i18n.tr("全局速度 {percent}%（所有运动都按此速度下发）",
                              percent=percent),
                      lambda arm: arm.set_speed(percent), self._after_simple)
 
     @property
-    def _speed_scale(self) -> float:
+    def _global_speed(self) -> float:
+        """所有带速度参数的运动下发的 speed（0..1.0）。"""
         return self._speed_percent / 100.0
-
-    def _scale_speed(self, speed: float) -> float:
-        """按全局倍率缩放单条轨迹的 speed（只降不升）。"""
-        return max(0.0, min(1.0, float(speed) * self._speed_scale))
 
     def _maybe_sync_speed(self, st) -> None:
         """把固件 `0x21` 调速器对齐到整机页的当前值。
@@ -1137,14 +1133,14 @@ class MainWindow(QMainWindow):
         plan = checks.plan_motion(cur, targets, self._settings.confirm_threshold)
         return (not plan.needs_confirm) or self._confirm_motion(plan)
 
-    def _on_movej(self, qs, speed, supersede: bool = False,
+    def _on_movej(self, qs, supersede: bool = False,
                   resync_joint_targets: bool = False):
         if self._motion_denied("movej"):
             return
         st = self.worker.state
         if not self._delta_ok("movej", st.q if st is not None else None, qs):
             return
-        speed = self._scale_speed(speed)
+        speed = self._global_speed
         if supersede and self.worker.busy:
             # 旁路写帧：在途的 move_l(wait=True) 会把所有者线程占住，排队等于等它走完。
             ok, why = self.worker.takeover_movej(qs, speed)
@@ -1202,10 +1198,11 @@ class MainWindow(QMainWindow):
                      self._after_simple)
 
     # ================= 笛卡尔 =================
-    def _on_ready_pose(self, speed: float):
+    def _on_ready_pose(self):
         """笛卡尔页的「就绪姿态」—— 裁剪目标后走与关节页相同的 movej 路径。
 
-        幅度确认、运动解锁、忙态互斥全部复用 `_on_movej`，不另立一套闸门。
+        幅度确认、运动解锁、忙态互斥全部复用 `_on_movej`，不另立一套闸门；
+        速度也由整机页全局值统一提供。
         """
         st = self.worker.state
         n = int(getattr(st, "n", 0) or 0) if st is not None else 0
@@ -1219,7 +1216,7 @@ class MainWindow(QMainWindow):
         self._log(i18n.tr("[INFO] 就绪姿态：movej 目标 {q}",
                           q=" ".join(f"{v:+.3f}" for v in target)))
         # 从笛卡尔页发起：到点后把关节页目标框回填到最终实测位。
-        self._on_movej(target, speed, resync_joint_targets=True)
+        self._on_movej(target, resync_joint_targets=True)
 
     def _on_get_tcp(self):
         def done(res):
@@ -1242,30 +1239,29 @@ class MainWindow(QMainWindow):
                 self.pages["cart"].show_ik_error(str(res.error))
         self._submit(i18n.tr("ik"), lambda arm: arm.ik(pose, seed), done)
 
-    def _on_movep(self, pose, speed):
+    def _on_movep(self, pose):
         if self._motion_denied("movep"):
             return
-        speed = self._scale_speed(speed)
         cur = self.pages["cart"]._tcp
         if cur is None:
             # 没有基线就判不了幅度。与其放行，不如顺手读一次 TCP 再回来判 ——
             # 比让用户自己想起去点 [读取当前末端位姿] 更稳。
             self._log(i18n.tr("[INFO] 尚无当前位姿基线，先读一次 TCP 再判幅度"))
             self._submit(i18n.tr("读 TCP（movep 前置）"), lambda arm: arm.get_tcp().value,
-                         lambda res: self._movep_after_tcp(res, pose, speed))
+                         lambda res: self._movep_after_tcp(res, pose))
             return
-        self._movep_confirm_and_send(pose, speed, cur)
+        self._movep_confirm_and_send(pose, cur)
 
-    def _movep_after_tcp(self, res, pose, speed):
+    def _movep_after_tcp(self, res, pose):
         if not res.ok or res.value is None:
             self._log(i18n.tr(
                 "[WARN] 拒绝 movep — 读不到当前 TCP，无法判断幅度（{why}）",
                 why=res.error if not res.ok else i18n.tr("固件无应答")))
             return
         self.pages["cart"].show_tcp(res.value)
-        self._movep_confirm_and_send(pose, speed, res.value)
+        self._movep_confirm_and_send(pose, res.value)
 
-    def _movep_confirm_and_send(self, pose, speed, cur):
+    def _movep_confirm_and_send(self, pose, cur):
         plan = checks.plan_pose(cur, pose, self._settings.pose_confirm_pos,
                                 self._settings.pose_confirm_rot)
         if plan.needs_confirm:
@@ -1276,33 +1272,33 @@ class MainWindow(QMainWindow):
                     QMessageBox.Ok | QMessageBox.Cancel,
                     QMessageBox.Cancel) != QMessageBox.Ok:
                 return
+        speed = self._global_speed
         self._submit(i18n.tr("movep sp={speed:.2f}", speed=speed),
                      lambda arm: arm.move_p(pose, speed),
                      lambda res: self._after_move(res, resync_joint_targets=True))
 
     # ================= 笛卡尔直线 / 点动 =================
-    def _on_movel(self, pose, speed):
+    def _on_movel(self, pose):
         if self._motion_denied("movel"):
             return
-        speed = self._scale_speed(speed)
         cur = self.pages["cart"]._tcp
         if cur is None:
             self._log(i18n.tr("[INFO] 尚无当前位姿基线，先读一次 TCP 再判幅度"))
             self._submit(i18n.tr("读 TCP（movel 前置）"), lambda arm: arm.get_tcp().value,
-                         lambda res: self._movel_after_tcp(res, pose, speed))
+                         lambda res: self._movel_after_tcp(res, pose))
             return
-        self._movel_confirm_and_send(pose, speed, cur)
+        self._movel_confirm_and_send(pose, cur)
 
-    def _movel_after_tcp(self, res, pose, speed):
+    def _movel_after_tcp(self, res, pose):
         if not res.ok or res.value is None:
             self._log(i18n.tr(
                 "[WARN] 拒绝 movel — 读不到当前 TCP，无法判断幅度（{why}）",
                 why=res.error if not res.ok else i18n.tr("固件无应答")))
             return
         self.pages["cart"].show_tcp(res.value)
-        self._movel_confirm_and_send(pose, speed, res.value)
+        self._movel_confirm_and_send(pose, res.value)
 
-    def _movel_confirm_and_send(self, pose, speed, cur):
+    def _movel_confirm_and_send(self, pose, cur):
         plan = checks.plan_pose(cur, pose, self._settings.pose_confirm_pos,
                                 self._settings.pose_confirm_rot)
         if plan.needs_confirm:
@@ -1313,6 +1309,7 @@ class MainWindow(QMainWindow):
                     QMessageBox.Ok | QMessageBox.Cancel,
                     QMessageBox.Cancel) != QMessageBox.Ok:
                 return
+        speed = self._global_speed
         self._submit(i18n.tr("movel sp={speed:.2f}", speed=speed),
                      lambda arm: arm.move_l(pose, speed), self._after_movel)
 
@@ -1335,12 +1332,12 @@ class MainWindow(QMainWindow):
                      lambda r: self.pages["cart"].show_tcp(r.value if r.ok else None))
 
     def _on_jog_step(self, axis: str, kind: str, amount: float, frame: str,
-                     speed: float, gen: int):
+                     gen: int):
         """点动的一步：读实测 TCP → 算一小步 → move_l。"""
         if self._motion_denied(i18n.tr("点动 {axis}", axis=axis)):
             self.pages["cart"].jog_result(gen, None)
             return
-        speed = self._scale_speed(speed)
+        speed = self._global_speed
 
         def fn(arm):
             tcp = arm.get_tcp().value

@@ -103,7 +103,7 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '\n\n当前各轴: {q}': '\n\nCurrent axes: {q}',
  '读故障详情': 'Read fault details',
  '\n\n将被恢复出力的轴: {axes}': '\n\nAxes to re-energize: {axes}',
- '全局速度 {percent}%（所有运动按此比例缩放）': 'Global speed {percent}% (all motions are scaled by this factor)',
+ '全局速度 {percent}%（所有运动都按此速度下发）': 'Global speed {percent}% (every motion is sent at this speed)',
  '读状态': 'Read status',
  '读 TCP': 'Read TCP',
  '读 TCP（movel 后）': 'Read TCP (after movel)',
@@ -131,7 +131,7 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '[WARN] 拒绝 {op} — 未连接': '[WARN] {op} rejected — not connected',
  '[WARN] 拒绝 {op} — FAULT/急停锁存中，先 [清故障] 或 [复位]': '[WARN] {op} rejected — FAULT/emergency stop latched; [Clear '
                                                 'faults] or [Reset] first',
- '[WARN] 拒绝 {op} — 全局速度倍率为 0%（先把整机页倍率调高）': '[WARN] {op} rejected — global speed factor is 0% (raise it '
+ '[WARN] 拒绝 {op} — 全局速度为 0%（先把整机页速度调高）': '[WARN] {op} rejected — global speed is 0% (raise it '
                                                         'on the Machine page first)',
  '[WARN] 拒绝 {op} — 运动未解锁（先勾选顶栏的确认项）': '[WARN] {op} rejected — motion not unlocked (check the confirmation '
                                       'box in the top bar first)',
@@ -591,6 +591,7 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '已导出 {n} 字节 → {path}': 'Exported {n} bytes → {path}',
  '读取当前末端位姿 (GET_TCP)': 'Read current end-effector pose (GET_TCP)',
  '填入下方目标位姿': 'Fill in the target pose below',
+ '填入当前角': 'Fill from current angles',
  '当前末端位姿 pos[3] + rpy[3]': 'Current end-effector pose pos[3] + rpy[3]',
  '停止点动（受控停止）': 'Stop jog (controlled stop)',
  '写一条 movej 到**当前实测关节角**，作废在途点动/直线规划。\n走旁路，不排在在途命令后面。': 'Write a movej to the **current measured joint '
@@ -624,42 +625,7 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
                                                                   'Each segment restarts from the measured '
                                                                   'TCP, so there is a brief pause between '
                                                                   'segments.',
- 'move_p：固件后台 IK → S 曲线 → 按 TCP 到位判定。move_l：固件笛卡尔直线规划（需 LITEARM_CART_PLAN）。ik：只求解不动臂；种子恒为**模型 7 轴**（与关节数解耦）。': 'move_p: '
-                                                                                                               'firmware '
-                                                                                                               'background '
-                                                                                                               'IK '
-                                                                                                               '→ '
-                                                                                                               'S-curve '
-                                                                                                               '→ '
-                                                                                                               'TCP-based '
-                                                                                                               'arrival '
-                                                                                                               'check. '
-                                                                                                               'move_l: '
-                                                                                                               'firmware '
-                                                                                                               'Cartesian '
-                                                                                                               'straight-line '
-                                                                                                               'planning '
-                                                                                                               '(requires '
-                                                                                                               'LITEARM_CART_PLAN). '
-                                                                                                               'ik: '
-                                                                                                               'solve '
-                                                                                                               'only '
-                                                                                                               'without '
-                                                                                                               'moving '
-                                                                                                               'the '
-                                                                                                               'arm; '
-                                                                                                               'the '
-                                                                                                               'seed '
-                                                                                                               'is '
-                                                                                                               'always '
-                                                                                                               'the '
-                                                                                                               "**model's "
-                                                                                                               '7 '
-                                                                                                               'axes** '
-                                                                                                               '(decoupled '
-                                                                                                               'from '
-                                                                                                               'joint '
-                                                                                                               'count).',
+ '运动速度统一由整机页的全局速度控制。move_p：固件后台 IK → S 曲线 → 按 TCP 到位判定。move_l：固件笛卡尔直线规划（需 LITEARM_CART_PLAN）。ik：只求解不动臂；种子恒为**模型 7 轴**（与关节数解耦）。': 'Every motion uses the Machine page global speed. move_p: firmware background IK → S-curve → TCP-based arrival check. move_l: firmware Cartesian straight-line planning (requires LITEARM_CART_PLAN). ik: solve only without moving the arm; the seed is always the **model\'s 7 axes** (decoupled from joint count).',
  '点动 {button} …': 'Jog {button} …',
  '受控停止…': 'Controlled stop…',
  '失败：{msg}': 'Failed: {msg}',
@@ -668,14 +634,18 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '坐标系': 'Coordinate frame',
  '平移步长': 'Translation step',
  '旋转步长': 'Rotation step',
- '速度倍率 (0..1)': 'Speed scale (0..1)',
  '当前角（实测）': 'Current angles (measured)',
+ '把最近一帧实测关节角复制到本页的目标输入框（move_j / move_js / 整臂 MIT 的 q）。\n'
+ '只在点击时写入 —— 状态刷新不会覆盖你正在输入的数字。': 'Copy the latest measured joint angles into this page\'s target '
+                                              'boxes (move_j / move_js / whole-arm MIT q).\n'
+                                              'Written only on click — state refresh never '
+                                              'overwrites numbers you are typing.',
+ '运动速度由整机页的全局速度控制。'
  '上面的输入框是目标角（指令），不会自动跟随实测；'
- '实测角见本组顶部的「当前角」。': 'The input boxes above are target angles (commands), '
-                           'not a live readout; the measured angles are shown under '
-                           '"Current angles (measured)" at the top of this group.',
+ '需要时点 [填入当前角]。': 'Motion speed is controlled by the global speed on the Machine page. '
+                     'The boxes above are target angles (commands), not a live readout; '
+                     'click [Fill from current angles] when you need to refresh them.',
  '同步全局速度 {percent}%': 'Sync global speed {percent}%',
- '实际下发 {speed:.3f}（全局 {percent}%）': 'Sends {speed:.3f} (global {percent}%)',
  '已离线': 'Offline',
  '运动已锁定': 'Motion locked',
  'FAULT/急停锁存': 'FAULT/emergency stop latched',
@@ -1446,21 +1416,21 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '臂级控制': 'Arm-level control',
  '应用': 'Apply',
  'park（静止保持用全刚度）': 'park (full stiffness for stationary hold)',
- '全局速度倍率（0..100%）': 'Global speed factor (0..100%)',
+ '全局速度（0..100%）': 'Global speed (0..100%)',
  '读取状态 GET_STATUS': 'Read status GET_STATUS',
  '链路与启动信息': 'Link and boot info',
- '点 [应用] 后生效：所有带速度参数的运动会按本倍率缩放，'
- '实际速度 = 各页速度 × 本值/100。'
- '例：本值 50% 时，就绪姿态 0.20 → 实际 0.10；100% 保持原速。'
- '固件 1.5.1+ 同时按本值封顶。': 'Takes effect after [Apply]: every motion with a speed '
-                             'parameter is scaled by this factor; actual speed = page '
-                             'speed × this value / 100. Example: at 50%, the ready pose '
-                             '0.20 runs at 0.10; 100% keeps the original speed. '
-                             'Firmware 1.5.1+ also caps at this value.',
+ '点 [应用] 后生效：这是所有运动的唯一速度，'
+ '实际下发 speed = 本值/100（0..1.0），适用于 movej、两个就绪姿态、'
+ 'move_p、movel 与点动。0% 不下发运动；固件 1.5.1+ 同时按本值封顶。': 'Takes effect after [Apply]: this is the only speed '
+                                                         'control; the speed sent is this value / 100 '
+                                                         '(0..1.0), applied to movej, both ready '
+                                                         'poses, move_p, movel and jog. 0% sends no '
+                                                         'motion; firmware 1.5.1+ also caps at this '
+                                                         'value.',
  '固件开机签名里的 IWDG 标注 —— 若为 iwdg-rst 说明上电是看门狗复位，排查完再动臂。': 'IWDG marker in the firmware boot signature — if it '
                                                        'shows iwdg-rst, the last power-up was a watchdog '
                                                        'reset; finish troubleshooting before moving the arm.',
- '倍率': 'Factor',
+ '速度': 'Speed',
  '⚠ 急停锁存中 —— 仅 [复位 reset] 可退出 EMERGENCY（固件 1.5.0/M3：失能不再解除锁存）': '⚠ Emergency stop latched — only [reset] can '
                                                                 'exit EMERGENCY (firmware 1.5.0/M3: disable '
                                                                 'no longer clears the latch)',

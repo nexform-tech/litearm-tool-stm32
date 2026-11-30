@@ -6,12 +6,11 @@ import yaml
 
 
 #: 数值字段的合法区间 (含端点)。范围以"不会让固件整片拒绝/不会崩 GUI"为准。
-#: speed_max_ui 卡在 1.0: 固件对 move_j 的 sp>1.0 一律回 ERR 0x02 (不静默钳),
-#: 配置写错会让用户以为"臂坏了", 所以直接回退默认而不是放行。
+#: default_speed 下限卡在 0.01: 滑块按百分比显示，更小的值会四舍五入成 0%，
+#: 而 0% 在下发时按"拒绝运动"处理 —— 配置写错会让用户以为"臂坏了"。
 _RANGES = {
     "confirm_threshold": (1e-9, 100.0),
-    "default_speed": (1e-9, 1.0),
-    "speed_max_ui": (1e-9, 1.0),
+    "default_speed": (0.01, 1.0),
     "mit_kp_default": (0.0, 500.0),
     "mit_kd_default": (0.0, 5.0),
     "mit_tau_default": (-120.0, 120.0),
@@ -32,8 +31,7 @@ _CHOICES = {"language": ("auto", "zh", "en")}
 @dataclass
 class Settings:
     confirm_threshold: float = 0.5        # Δq 超过即弹确认框 (rad)
-    default_speed: float = 0.2            # move_j 默认速度倍率 (低速起步)
-    speed_max_ui: float = 1.0             # 运动页速度上限
+    default_speed: float = 0.2            # 启动时的全局速度 (0..1)，整机页滑块 = 本值×100%
     mit_kp_default: float = 30.0
     mit_kd_default: float = 2.0
     mit_tau_default: float = 0.0

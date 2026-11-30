@@ -237,7 +237,8 @@ def test_capture_dump_writes_file(win, tmp_path, monkeypatch):
                         lambda *a, **k: (str(out), ""))
     w.pages["capture"].btn_dump.click()
     assert pump(app, lambda: calls_of(arm, "log.dump"))
-    assert out.exists()
+    # FakeArm 先记调用、再写文件 —— 只等调用会跟写盘赛跑（Windows CI 上实际输过）。
+    assert pump(app, lambda: out.exists() and out.stat().st_size > 0)
 
 
 def test_kin_bench_parsed_into_diag_page(win):

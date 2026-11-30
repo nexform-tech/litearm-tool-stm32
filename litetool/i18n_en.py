@@ -63,7 +63,7 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '日志': 'Log',
  '结构化 JSONL：实时/筛选/历史回读/导出': 'Structured JSONL: live / filter / history read-back / export',
  '整机': 'Whole arm',
- '使能/复位/清故障/回零/限速/park': 'Enable/reset/clear faults/home/speed limit/park',
+ '使能/复位/清故障/回零/全局速度/park': 'Enable/reset/clear faults/home/global speed/park',
  '故障': 'Faults',
  '当前故障/原因/处置/事件历史/诊断包': 'Current faults/causes/remedies/event history/diagnostics bundle',
  '关节': 'Joint',
@@ -103,7 +103,7 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '\n\n当前各轴: {q}': '\n\nCurrent axes: {q}',
  '读故障详情': 'Read fault details',
  '\n\n将被恢复出力的轴: {axes}': '\n\nAxes to re-energize: {axes}',
- '全局限速 {percent}%': 'Global speed limit {percent}%',
+ '全局速度 {percent}%（所有运动都按此速度下发）': 'Global speed {percent}% (every motion is sent at this speed)',
  '读状态': 'Read status',
  '读 TCP': 'Read TCP',
  '读 TCP（movel 后）': 'Read TCP (after movel)',
@@ -131,6 +131,8 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '[WARN] 拒绝 {op} — 未连接': '[WARN] {op} rejected — not connected',
  '[WARN] 拒绝 {op} — FAULT/急停锁存中，先 [清故障] 或 [复位]': '[WARN] {op} rejected — FAULT/emergency stop latched; [Clear '
                                                 'faults] or [Reset] first',
+ '[WARN] 拒绝 {op} — 全局速度为 0%（先把整机页速度调高）': '[WARN] {op} rejected — global speed is 0% (raise it '
+                                                        'on the Machine page first)',
  '[WARN] 拒绝 {op} — 运动未解锁（先勾选顶栏的确认项）': '[WARN] {op} rejected — motion not unlocked (check the confirmation '
                                       'box in the top bar first)',
  '[WARN] 急停：已丢弃 {n} 条排队中的命令': '[WARN] Emergency stop: dropped {n} queued commands',
@@ -152,6 +154,15 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
                                                    '\n'
                                                    'Send now?',
  '[WARN] 故障详情不可用: {text}': '[WARN] Fault details unavailable: {text}',
+ '[WARN] 故障锁存快照：mode={mode} enabled={enabled} '
+ 'flags=0x{flags:04X}[{names}] joint_fault=0x{joint_fault:04X} '
+ '断轴={axes} 原因={reasons}': '[WARN] Fault latch snapshot: mode={mode} enabled={enabled} '
+                          'flags=0x{flags:04X}[{names}] joint_fault=0x{joint_fault:04X} '
+                          'fault_axes={axes} reasons={reasons}',
+ '[WARN] 故障详情 0x51：fault_tick={tick} cause={cause} '
+ '断轴={axes} 原因={reasons} drop_hold={drop}': '[WARN] Fault detail 0x51: fault_tick={tick} cause={cause} '
+                                           'fault_axes={axes} reasons={reasons} '
+                                           'drop_hold={drop}',
  '确认清故障 clear_faults': 'Confirm clear faults (clear_faults)',
  '清除故障锁存。若臂处于使能态，被锁轴会重新出力。{axes}\n\n确认下发？': 'Clear the fault latch. If the arm is enabled, latched axes will '
                                             're-energize.{axes}\n'
@@ -522,9 +533,9 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '写入授权失败：{text}': 'Activation write failed: {text}',
  '[ERR] 写入授权失败: {text}': '[ERR] Activation write failed: {text}',
  '[WARN] 复制 UID 失败: {err}': '[WARN] Copy UID failed: {err}',
- '执行参考 q_ref (rad)': 'q_ref (rad)',
- '执行速度 dq (rad/s)': 'dq (rad/s)',
- '实测力矩 tau (Nm)': 'tau (Nm)',
+ '参考位置': 'Reference position',
+ '执行速度': 'Execution velocity',
+ '实测力矩': 'Measured torque',
  '开始记录': 'Start recording',
  '停止/清空': 'Stop/Clear',
  '读回并预览': 'Read back and preview',
@@ -553,6 +564,7 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '录制': 'Recording',
  '时间 (s)': 'Time (s)',
  '预览（读回后绘制）': 'Preview (plotted after read-back)',
+ '单位：rad / rad/s / N·m': 'Units: rad / rad/s / N·m',
  '固件缓冲上限 {n} 拍（≈{secs:.1f}s @ {hz}Hz），记满自停。可导出原始字节，也可把最近一次读回的样本写成解析 CSV。': 'Firmware buffer holds up to {n} '
                                                                            'ticks (≈{secs:.1f}s @ {hz}Hz) '
                                                                            'and stops when full. You can '
@@ -589,6 +601,7 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '已导出 {n} 字节 → {path}': 'Exported {n} bytes → {path}',
  '读取当前末端位姿 (GET_TCP)': 'Read current end-effector pose (GET_TCP)',
  '填入下方目标位姿': 'Fill in the target pose below',
+ '填入当前角': 'Fill from current angles',
  '当前末端位姿 pos[3] + rpy[3]': 'Current end-effector pose pos[3] + rpy[3]',
  '停止点动（受控停止）': 'Stop jog (controlled stop)',
  '写一条 movej 到**当前实测关节角**，作废在途点动/直线规划。\n走旁路，不排在在途命令后面。': 'Write a movej to the **current measured joint '
@@ -668,7 +681,18 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '坐标系': 'Coordinate frame',
  '平移步长': 'Translation step',
  '旋转步长': 'Rotation step',
- '速度倍率 (0..1)': 'Speed scale (0..1)',
+ '当前角（实测）': 'Current angles (measured)',
+ '把最近一帧实测关节角复制到本页的目标输入框（move_j / move_js / 整臂 MIT 的 q）。\n'
+ '只在点击时写入 —— 状态刷新不会覆盖你正在输入的数字。': 'Copy the latest measured joint angles into this page\'s target '
+                                              'boxes (move_j / move_js / whole-arm MIT q).\n'
+                                              'Written only on click — state refresh never '
+                                              'overwrites numbers you are typing.',
+ '运动速度由整机页的全局速度控制。'
+ '上面的输入框是目标角（指令），不会自动跟随实测；'
+ '需要时点 [填入当前角]。': 'Motion speed is controlled by the global speed on the Machine page. '
+                     'The boxes above are target angles (commands), not a live readout; '
+                     'click [Fill from current angles] when you need to refresh them.',
+ '同步全局速度 {percent}%': 'Sync global speed {percent}%',
  '已离线': 'Offline',
  '运动已锁定': 'Motion locked',
  'FAULT/急停锁存': 'FAULT/emergency stop latched',
@@ -1442,17 +1466,21 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '臂级控制': 'Arm-level control',
  '应用': 'Apply',
  'park（静止保持用全刚度）': 'park (full stiffness for stationary hold)',
- '全局调速器（0..100 整数百分比）': 'Global speed governor (integer percent, 0..100)',
+ '全局速度（0..100%）': 'Global speed (0..100%)',
  '读取状态 GET_STATUS': 'Read status GET_STATUS',
  '链路与启动信息': 'Link and boot info',
- '实际速度 = min(单条 movej 的 speed, 本值)。注意这里是百分比：填 1 就是 1% 速度（爬行），不是 0..1 倍率。': 'Actual speed = min(speed of each '
-                                                                           'movej, this value). Note this is '
-                                                                           'a percentage: 1 means 1% speed '
-                                                                           '(crawl), not a 0..1 multiplier.',
+ '点 [应用] 后生效：这是所有运动的唯一速度，'
+ '实际下发 speed = 本值/100（0..1.0），适用于 movej、两个就绪姿态、'
+ 'move_p、movel 与点动。0% 不下发运动；固件 1.5.1+ 同时按本值封顶。': 'Takes effect after [Apply]: this is the only speed '
+                                                         'control; the speed sent is this value / 100 '
+                                                         '(0..1.0), applied to movej, both ready '
+                                                         'poses, move_p, movel and jog. 0% sends no '
+                                                         'motion; firmware 1.5.1+ also caps at this '
+                                                         'value.',
  '固件开机签名里的 IWDG 标注 —— 若为 iwdg-rst 说明上电是看门狗复位，排查完再动臂。': 'IWDG marker in the firmware boot signature — if it '
                                                        'shows iwdg-rst, the last power-up was a watchdog '
                                                        'reset; finish troubleshooting before moving the arm.',
- '限速': 'Speed limit',
+ '速度': 'Speed',
  '⚠ 急停锁存中 —— 仅 [复位 reset] 可退出 EMERGENCY（固件 1.5.0/M3：失能不再解除锁存）': '⚠ Emergency stop latched — only [reset] can '
                                                                 'exit EMERGENCY (firmware 1.5.0/M3: disable '
                                                                 'no longer clears the latch)',
@@ -2308,6 +2336,7 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '读回失败': 'Read-back failed',
  '❚❚ 冻结': '❚❚ Freeze',
  '清屏': 'Clear',
+ '清空曲线窗口和导出缓冲；新数据从空窗口重新累积': 'Clear the chart window and export buffer; new data starts accumulating from an empty window',
  '导出 CSV…': 'Export CSV…',
  '导出当前窗口里勾选的关节：时间、q/dq/tau、MOS/线圈温度、驱动错误码。\n冻结状态下导出的是冻结那一刻的窗口。': 'Export the joints checked in the current '
                                                                  'window: time, q/dq/tau, MOS/coil '
@@ -2406,6 +2435,7 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '模式': 'Mode',
  '臂': 'Arm',
  '丢帧': 'Drops',
+ '接收侧丢帧：按状态帧 seq 差分累计；seq 只是帧序号，绝对值没有物理意义，原始值在整机页 [读取状态] 里可查': 'Receive-side drops, accumulated from status-frame seq gaps; seq is only a frame counter and its absolute value has no physical meaning. The raw value is on the Machine page under [Read status GET_STATUS].',
  '帧率': 'Frame rate',
  '断轴·{reason}': 'Joint lost · {reason}',
  '已解锁 — 请谨慎操作，急停随时可用': 'Unlocked — operate carefully; emergency stop is always available',

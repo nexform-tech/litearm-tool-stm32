@@ -58,7 +58,7 @@ def test_connected_fake_session_switches_cleanly(tmp_path):
         _pump(app, lambda: not w.worker.busy, what="enable")
         w._on_set_speed(50)
         _pump(app, lambda: not w.worker.busy, what="speed")
-        w._on_movej([0.01] * 7, 0.10)
+        w._on_movej([0.01] * 7)
         _pump(app, lambda: not w.worker.busy, what="movej")
         w._on_get_tcp()
         _pump(app, lambda: w.pages["cart"]._tcp is not None, what="tcp")

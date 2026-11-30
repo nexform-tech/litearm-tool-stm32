@@ -18,9 +18,10 @@ READY_POSE = (0.0, 0.5, 0.0, -1.0, 0.0, 0.6, 0.0)
 
 
 class JointPage(QWidget):
-    movej = pyqtSignal(list, float)                                  # qs, speed
+    #: 速度不再由本页携带 —— 主窗口统一下发整机页的全局速度（issue #54）。
+    movej = pyqtSignal(list)                                         # qs
     #: 显式接管：写一条 movej 旁路帧，作废在途的笛卡尔规划（点动/直线）。
-    movej_takeover = pyqtSignal(list, float)
+    movej_takeover = pyqtSignal(list)
     move_js = pyqtSignal(list, list, object)                         # q, dq, tau_ff|None
     mit_one = pyqtSignal(int, float, float, float, float, float)     # idx,q,dq,kp,kd,tau
     mit_all = pyqtSignal(list, list, list, list, list)               # q,dq,kp,kd,tau
@@ -33,11 +34,23 @@ class JointPage(QWidget):
         self._armed = False
         self._fault_blocked = False
         self._seeded = False        # 目标输入框是否已用实测位填过一次
+        self._cur_q = None          # 最近一帧实测关节角（[填入当前角] 用）
         self._n = 0
 
         # ---------------- movej ----------------
         self.mj_row = JointRow()
-        self.mj_speed = spin(0.01, settings.speed_max_ui, settings.default_speed, 0.05)
+        #: 实测角只读显示 —— 目标输入框是**指令**，不能拿来做遥测（见 `fill_from`）。
+        self.cur_lbl = QLabel("—")
+        self.cur_lbl.setWordWrap(True)
+        self.cur_lbl.setStyleSheet("color:#61afef;")
+        #: 显式回填：只在点击时把最近一帧实测角写进目标框，不参与 20Hz 刷新。
+        self.btn_fill = TrButton("填入当前角")
+        tr_tooltip(
+            self.btn_fill,
+            "把最近一帧实测关节角复制到本页的目标输入框"
+            "（move_j / move_js / 整臂 MIT 的 q）。\n"
+            "只在点击时写入 —— 状态刷新不会覆盖你正在输入的数字。")
+        self.btn_fill.clicked.connect(self._fill_targets)
         self.btn_mj = TrButton("下发 movej")
         self.btn_mj.clicked.connect(self._emit_mj)
         self.btn_ready = TrButton("就绪姿态")
@@ -57,10 +70,13 @@ class JointPage(QWidget):
         # 就绪姿态单独一行压在关节输入上方：原来挤在速度/接管/下发中间，
         # 现场反馈"根本找不到"（issue #42）。
         g_mj = group("move_j —— 关节轨迹（绝对角 rad，固件 S 曲线自完成 + 到位静止保持）",
+                     row(TrLabel("当前角（实测）"), self.cur_lbl, self.btn_fill),
                      row(self.btn_ready),
                      self.mj_row,
-                     row(TrLabel("速度倍率 (0..1)"), self.mj_speed,
-                         self.sup_cb, self.btn_mj))
+                     row(self.sup_cb, self.btn_mj),
+                     note("运动速度由整机页的全局速度控制。"
+                          "上面的输入框是目标角（指令），不会自动跟随实测；"
+                          "需要时点 [填入当前角]。"))
 
         # ---------------- move_js ----------------
         self.js_q = JointRow()
@@ -139,6 +155,7 @@ class JointPage(QWidget):
         self._online = onl
         if not onl:
             self._seeded = False        # 下次连接重新带入当前姿态
+            self._cur_q = None
         self._refresh()
 
     def set_busy(self, busy: bool):
@@ -164,12 +181,14 @@ class JointPage(QWidget):
         # 接管是**在忙的时候**才用得上的入口：勾了接管，movej 按钮就不能被忙态禁用。
         self.sup_cb.setEnabled(ready)
         self.btn_mj.setEnabled((can or (ready and self.sup_cb.isChecked())) and self._n > 0)
+        # 回填是输入动作，不是运动：有实测数据就可用，与解锁/忙态无关。
+        self.btn_fill.setEnabled(self._cur_q is not None)
         # ⚠ **输入控件始终可编辑**：填目标角/参数不是危险动作，运动闸门只拦
         # "执行"（按钮）。原实现把它们一起禁掉，导致"没解锁时连数字都输不进去"
         # —— 用户看到的不是"需要解锁"，而是"这个页面坏了"。
         for w in (self.mj_row, self.js_q, self.js_dq, self.js_tau,
                   self.ma_q, self.ma_dq, self.ma_tau, self.mm_idx,
-                  self.js_use_tau, self.ma_kp, self.ma_kd, self.mj_speed):
+                  self.js_use_tau, self.ma_kp, self.ma_kd):
             w.setEnabled(True)
         for sp in self.mm_spins.values():
             sp.setEnabled(True)
@@ -179,14 +198,14 @@ class JointPage(QWidget):
         target = [READY_POSE[i] if i < len(READY_POSE) else 0.0
                   for i in range(self._n)]
         self.mj_row.set_value(target)      # 让操作员看见将要下发的目标
-        self.movej.emit(target, self.mj_speed.value())
+        self.movej.emit(target)
 
     def _emit_mj(self):
-        qs, speed = self.mj_row.value(), self.mj_speed.value()
+        qs = self.mj_row.value()
         if self.sup_cb.isChecked():
-            self.movej_takeover.emit(qs, speed)
+            self.movej_takeover.emit(qs)
         else:
-            self.movej.emit(qs, speed)
+            self.movej.emit(qs)
 
     def _emit_js(self):
         tau = self.js_tau.value() if self.js_use_tau.isChecked() else None
@@ -206,15 +225,49 @@ class JointPage(QWidget):
                           [self.ma_kp.value()] * n, [self.ma_kd.value()] * n,
                           self.ma_tau.value())
 
+    def set_targets_from_q(self, qs):
+        """用**一条成功运动后的最终实测位**重填目标框。
+
+        与 `fill_from` 的周期播种不同：这是运动收尾，臂已经停在新位置，旧目标
+        再留着会让下一次 [下发 movej] 重放一个过期点位 —— "回零后仍显示就绪
+        姿态"就是这个现象。用户正在输入时不会被触发（只在任务成功回调里调用）。
+        """
+        qs = list(qs or [])
+        if not qs:
+            return
+        self.mj_row.set_value(qs)
+        self.js_q.set_value(qs)
+        self.ma_q.set_value(qs)
+        self._seeded = True
+
     # ---------------- 便捷：把当前实测角灌进目标输入 ----------------
+    def _fill_targets(self):
+        """显式按钮：把最近一帧实测角写进目标框。
+
+        类比笛卡尔页的 [读取当前 TCP 位姿] → [填入下方目标位姿]。只在点击时
+        覆盖，避免 20 Hz 刷新把用户敲进去的数字冲掉。
+        """
+        if self._cur_q:
+            self.set_targets_from_q(self._cur_q)
+
     def fill_from(self, st):
-        """只在**首次**收到状态时把实测位填进目标输入框。
+        """刷新顶部**实测角**；目标输入框只在**首次**收到状态时填一次。
 
         ⚠ 这些框是**指令**，不是遥测。原实现每 50 ms 无条件覆写 —— 用户敲进去的
         数字还没松开键盘就被实测值盖掉，表现是"根本无法输入"（现场实测）。
-        要刷新显示请用总览页的状态表；目标值只由用户或显式按钮决定。
+        实测角因此单独显示在只读的「当前角」里；目标值只由用户或 [填入当前角]
+        显式决定。
         """
-        if st is None or st.n == 0 or self._seeded:
+        if st is None or st.n == 0:
+            self._cur_q = None
+            self.cur_lbl.setText("—")
+            self.btn_fill.setEnabled(False)
+            return
+        self._cur_q = list(st.q)
+        self.btn_fill.setEnabled(True)
+        self.cur_lbl.setText("  ".join(
+            f"J{i + 1} {q:+.3f}" for i, q in enumerate(st.q)))
+        if self._seeded:
             return
         qs = st.q
         self.mj_row.set_value(qs)

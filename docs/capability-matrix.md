@@ -19,7 +19,7 @@ acceptance on a real arm, gripper, DFU board and Windows CDC.
 | Link loss recovery | Yes, daemon state machine | Automatic redial (last port, then enumerated candidates, backoff) | Delivered, PR #24 |
 | 100 Hz state stream | 50 Hz broadcast | 100 Hz owner-thread feed + status hook | Delivered |
 | Live plot | Yes | 100 Hz ring buffer, 30 Hz redraw, per-joint selection | Delivered |
-| Machine control | Enable / disable / reset / clear faults / speed | Same + home / park / read state / reset reason | Delivered |
+| Machine control | Enable / disable / reset / clear faults / global speed | Same + home / park / read state / reset reason | Delivered |
 | Joint motion | `movej` | `movej` / `move_js` / `move_mit` / `move_mit_all` | Delivered |
 | Joint sliders + soft limits + ready pose | Sliders, firmware soft limits, ready pose | Numeric `movej` inputs; one-click ready pose | Sliders declined 2026-11-27; ready pose delivered, PR #27 |
 | Cartesian absolute | `movep` | `get_tcp` / `ik` / `move_p`; ready pose through the same joint-space `movej` gate | Delivered |

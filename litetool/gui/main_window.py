@@ -53,6 +53,9 @@ from litetool.sdk_worker import SdkWorker, exit_zero_g_and_hold
 
 TICK_MS = 50          # 20Hz：状态条/表格刷新
 PLOT_MS = 33          # 30Hz：曲线重绘
+#: 这些模式下臂可能正在动（或零重力/急停锁存）—— 不要改写固件调速器。
+_SPEED_SYNC_BLOCKED_MODES = frozenset(
+    {"MOVE_J", "MOVE_P", "MOVE_JS", "MOVE_MIT", "MIT_ALL", "ZERO_G", "EMERGENCY"})
 
 
 class MainWindow(QMainWindow):
@@ -76,6 +79,17 @@ class MainWindow(QMainWindow):
             override=language, ui_languages=ui_languages, platform=sys.platform)
         self._armed = False
         self._fault_blocked = False
+        #: 整机页全局速度（已应用值，0..100）。所有带 speed 的运动在**下发时**
+        #: 直接使用 percent/100 —— 页面上不再有第二套速度输入（issue #54）。
+        #: 初始值来自 config.yaml 的 default_speed（默认 0.2 → 20%），保持低速起步。
+        self._speed_percent = max(1, min(100, int(round(float(settings.default_speed) * 100))))
+        #: 连接/复位/失能后是否还要把固件调速器对齐到 `_speed_percent`。
+        #: `0x21` **没有读回命令**，而固件里的调速器跨主机会话保持 —— 上次会话
+        #: 留下的低百分比会让新会话里整机页的全局速度看起来完全无效
+        #: （2026-11-30 现场反馈：复测时设的 10% 一直留在固件里）。
+        self._speed_sync_pending = False
+        self._speed_sync_prev_q = None
+        self._speed_sync_still = 0
         self._n = 0
         self._connected = False
         self._upgrading = False          # 固件升级中：连接/解锁一律禁用
@@ -203,14 +217,15 @@ class MainWindow(QMainWindow):
         self._add_page("capture", "采集", "固件 300Hz 控制拍采集与导出", CapturePage())
         self._add_page("log", "日志", "结构化 JSONL：实时/筛选/历史回读/导出",
                        LogPage(self.slog))
-        self._add_page("machine", "整机", "使能/复位/清故障/回零/限速/park",
+        self._add_page("machine", "整机", "使能/复位/清故障/回零/全局速度/park",
                        MachinePage())
+        self.pages["machine"].set_speed_percent(self._speed_percent)
         self._add_page("fault", "故障", "当前故障/原因/处置/事件历史/诊断包",
                        FaultPage())
         self._add_page("joint", "关节", "movej / move_js / move_mit",
                        JointPage(self._settings))
         self._add_page("cart", "笛卡尔", "get_tcp / ik / move_p",
-                       CartPage(self._settings))
+                       CartPage())
         self._add_page("zerog", "零重力", "拖动示教（保活由 SDK 维持）", ZeroGPage())
         # Windows 包不装 litegrip：导航项直接把限制写在名字上，别让用户点进去
         # 才发现连接按钮是灰的（issue #44）。
@@ -320,8 +335,7 @@ class MainWindow(QMainWindow):
         self.pages["fault"].cmd.connect(self._on_ctrl_cmd)
         self.pages["fault"].diag_req.connect(self._copy_diagnostics)
         j.movej.connect(self._on_movej)
-        j.movej_takeover.connect(
-            lambda qs, sp: self._on_movej(qs, sp, supersede=True))
+        j.movej_takeover.connect(lambda qs: self._on_movej(qs, supersede=True))
         j.move_js.connect(self._on_move_js)
         j.mit_one.connect(self._on_mit_one)
         j.mit_all.connect(self._on_mit_all)
@@ -494,9 +508,18 @@ class MainWindow(QMainWindow):
     def _after_simple(self, res):
         pass
 
-    def _after_move(self, res):
+    def _after_move(self, res, resync_joint_targets: bool = False):
         if res.ok:
             self._log(i18n.tr("[OK] 已到位"))
+            if resync_joint_targets:
+                # 从别的页面发起的运动（home / movep / 笛卡尔就绪姿态）结束后，
+                # 关节页目标框回填最终实测位 —— 回零后仍显示就绪姿态、或笛卡尔
+                # 运动后目标还是旧点位，都会让下一次 [下发 movej] 重放过期目标
+                # （现场反馈 2026-11-30）。关节页自己发的 movej 不覆盖，避免把
+                # 操作员正在下一轮输入的数字冲掉。
+                st = getattr(res, "value", None)
+                self.pages["joint"].set_targets_from_q(
+                    list(getattr(st, "q", []) or []) if st is not None else [])
 
     # ================= 串口 =================
     def _refresh_ports(self):
@@ -582,6 +605,8 @@ class MainWindow(QMainWindow):
 
     def _apply_online(self, onl: bool, why: str = ""):
         self._connected = onl
+        # 固件调速器跨会话保持：每次连上都重新对齐一次整机页的值。
+        self._speed_sync_pending = bool(onl)
         self.btn_conn.setText(i18n.tr("断开") if onl else i18n.tr("连接"))
         if self._upgrading:
             self.btn_conn.setText(i18n.tr("连接"))
@@ -720,6 +745,10 @@ class MainWindow(QMainWindow):
             self._log(i18n.tr("[WARN] 拒绝 {op} — 运动未解锁（先勾选顶栏的确认项）",
                               op=op))
             return True
+        if self._speed_percent <= 0:
+            self._log(i18n.tr(
+                "[WARN] 拒绝 {op} — 全局速度为 0%（先把整机页速度调高）", op=op))
+            return True
         return False
 
     # ================= 急停 =================
@@ -820,9 +849,9 @@ class MainWindow(QMainWindow):
         self.pages["install"].update_from(st)
         self.pages["activation"].update_from(st)
         self.pages["activation"].set_firmware(self.worker.firmware)
-        if st is not None:
-            self.pages["cart"].set_seed_q(st.q)
-            self.pages["joint"].fill_from(st)
+        self.pages["cart"].set_seed_q(st.q if st is not None else None)
+        self.pages["joint"].fill_from(st)
+        self._maybe_sync_speed(st)
         self._sync_fault_detail(st)
         self.pages["fault"].update_from(st, self._fault_detail)
         # 事件历史：只记**新出现**的 (轴, 原因)；清故障后快照随之清空
@@ -853,12 +882,14 @@ class MainWindow(QMainWindow):
             self._fault_blocked = faulted
             for key in ("joint", "cart", "zerog"):
                 self.pages[key].set_fault_blocked(faulted)
+            if faulted:
+                # 锁存瞬间先把完整证据写进日志，再收回解锁 —— 无论之前是否解锁过，
+                # 都必须能回答"为什么锁"（issue #55：armed 分支只剩一句笼统的
+                # "检测到 FAULT/急停锁存"，flags/joint_fault/原因全部丢失）。
+                self._log_fault_snapshot(st)
             self._set_armed(self._armed)
             if faulted and self._armed:
                 self._relock(i18n.tr("检测到 FAULT/急停锁存"))
-            elif faulted:
-                self._log(i18n.tr("[WARN] 故障: {detail}",
-                                  detail=self._fault_summary(st) or st.fault_detail))
             d = self._fault_detail
             pairs = list(getattr(d, "fault_reasons", []) or []) if d else \
                 list(getattr(st, "fault_reasons", []) or [])
@@ -902,7 +933,9 @@ class MainWindow(QMainWindow):
                 return
             if not self._confirm_home():
                 return
-            self._submit(i18n.tr("回零 home"), lambda arm: arm.home(), self._after_move)
+            self._submit(i18n.tr("回零 home"), lambda arm: arm.home(),
+                         lambda res: self._after_move(
+                             res, resync_joint_targets=True))
         elif name == "clear_faults":
             if not self._confirm_clear_faults():
                 return
@@ -917,12 +950,19 @@ class MainWindow(QMainWindow):
                          self._after_simple)
         elif name == "disable":
             self._submit(i18n.tr("失能 disable"), lambda arm: arm.disable(),
-                         self._after_simple)
+                         self._after_disabled)
 
     def _after_reset(self, res):
         if res.ok:
             # 复位退出 EMERGENCY 后必须重新锁定：旧解锁态不该跨过急停继续有效
             self._relock(i18n.tr("已复位"))
+            # 复位属于"reset 语义"，固件调速器可能已回到 100% —— 下一拍再对齐。
+            self._speed_sync_pending = True
+
+    def _after_disabled(self, res):
+        if res.ok:
+            # 失能后不可能有在途运动：下一拍把固件调速器对齐到整机页。
+            self._speed_sync_pending = True
 
     def _confirm_home(self) -> bool:
         cur = ""
@@ -956,6 +996,9 @@ class MainWindow(QMainWindow):
             return
         if jf == self._last_fault_bits or self._fault_query_inflight:
             return
+        # 位图变了：上一份 0x51 结果不再描述当前锁存，先清掉再查。
+        # 否则新故障的日志/表格会挂着旧原因（issue #55 的证据必须对得上）。
+        self._fault_detail = None
         self._last_fault_bits = jf
         self._fault_query_inflight = True
         self._submit(i18n.tr("读故障详情"), lambda arm: arm.get_fault_detail(),
@@ -966,8 +1009,95 @@ class MainWindow(QMainWindow):
         if res.ok:
             self._fault_detail = res.value
             self.pages["fault"].update_from(self.worker.state, self._fault_detail)
+            # 0x51 是异步应答，锁存那一刻的快照里通常还没有原因 —— 到货后补一条。
+            self._log_fault_detail_51()
         else:
             self._log(i18n.tr("[WARN] 故障详情不可用: {text}", text=res.text))
+
+    def _fault_detail_pairs(self, st=None):
+        """`(轴, 原因码)` 列表；0x51 结果优先，其次状态帧自带的原因。
+
+        1.12.3 起状态帧不再携带原因（`fault_reason` 恒空），必须等 0x51。
+        """
+        d = self._fault_detail
+        pairs = list(getattr(d, "fault_reasons", []) or []) if d else []
+        if not pairs:
+            st = st if st is not None else self.worker.state
+            pairs = list(getattr(st, "fault_reasons", []) or []) if st else []
+        return pairs
+
+    def _fault_snapshot_fields(self, st) -> dict:
+        """故障锁存的机器可读快照（JSONL `fields`）—— issue #55。"""
+        d = self._fault_detail
+        pairs = self._fault_detail_pairs(st)
+        fields = {
+            "mode": getattr(st, "mode_name", "?"),
+            "enabled": bool(getattr(st, "enabled", False)),
+            "armed": bool(self._armed),
+            "flags": int(getattr(st, "flags", 0) or 0),
+            "flag_names": list(getattr(st, "flag_names", []) or []),
+            "joint_fault": int(getattr(st, "joint_fault", 0) or 0),
+            "fault_axes": list(getattr(st, "fault_axes", []) or []),
+            "fault_reasons": [[int(a), int(r)] for a, r in pairs],
+            "fault_detail": str(getattr(st, "fault_detail", "")),
+            "fault_detail_available": bool(
+                getattr(st, "fault_detail_available", False)),
+        }
+        if d is not None:
+            fields["fault_51"] = {
+                "fault_tick": int(getattr(d, "fault_tick", 0) or 0),
+                "fault_cause": int(getattr(d, "fault_cause", 0) or 0),
+                "fault_reasons": [[int(a), int(r)]
+                                  for a, r in getattr(d, "fault_reasons", []) or []],
+                "drop_hold_reason": int(getattr(d, "drop_hold_reason", 0) or 0),
+            }
+        return fields
+
+    def _log_fault_snapshot(self, st) -> None:
+        """故障/急停锁存瞬间的完整快照 —— 解锁与否都要留下原因（issue #55）。"""
+        axes = "、".join(f"J{a + 1}" for a in getattr(st, "fault_axes", []) or []) or "—"
+        names = ",".join(getattr(st, "flag_names", []) or []) or "—"
+        reasons = self._fault_summary(st) or "—"
+        self._log(
+            i18n.tr("[WARN] 故障锁存快照：mode={mode} enabled={enabled} "
+                    "flags=0x{flags:04X}[{names}] joint_fault=0x{joint_fault:04X} "
+                    "断轴={axes} 原因={reasons}",
+                    mode=getattr(st, "mode_name", "?"),
+                    enabled=bool(getattr(st, "enabled", False)),
+                    flags=int(getattr(st, "flags", 0) or 0),
+                    names=names,
+                    joint_fault=int(getattr(st, "joint_fault", 0) or 0),
+                    axes=axes, reasons=reasons),
+            category="fault", event="fault.latched",
+            fields=self._fault_snapshot_fields(st))
+
+    def _log_fault_detail_51(self) -> None:
+        """0x51 应答到了 —— 把按轴原因和 drop_hold 原因补进日志。"""
+        d = self._fault_detail
+        if d is None:
+            return
+        pairs = list(getattr(d, "fault_reasons", []) or [])
+        axes = "、".join(f"J{a + 1}" for a, _ in pairs) or "—"
+        reasons = "、".join(f"J{a + 1}={r}" for a, r in pairs) or "—"
+        st = self.worker.state
+        self._log(
+            i18n.tr("[WARN] 故障详情 0x51：fault_tick={tick} cause={cause} "
+                    "断轴={axes} 原因={reasons} drop_hold={drop}",
+                    tick=int(getattr(d, "fault_tick", 0) or 0),
+                    cause=int(getattr(d, "fault_cause", 0) or 0),
+                    axes=axes, reasons=reasons,
+                    drop=int(getattr(d, "drop_hold_reason", 0) or 0)),
+            category="fault", event="fault.detail",
+            fields={
+                "fault_tick": int(getattr(d, "fault_tick", 0) or 0),
+                "fault_cause": int(getattr(d, "fault_cause", 0) or 0),
+                "fault_axes": [int(a) for a, _ in pairs],
+                "fault_reasons": [[int(a), int(r)] for a, r in pairs],
+                "drop_hold_reason": int(getattr(d, "drop_hold_reason", 0) or 0),
+                "mode": getattr(st, "mode_name", "?") if st is not None else None,
+                "joint_fault": (int(getattr(st, "joint_fault", 0) or 0)
+                                if st is not None else None),
+            })
 
     def _fault_summary(self, st=None) -> str:
         """故障轴 + 原因，例 `J4: CAN 反馈丢失`。
@@ -975,11 +1105,7 @@ class MainWindow(QMainWindow):
         优先用 0x51 查询结果；没有时回退到状态帧自带的 `fault_reason`
         （1.12.2）或只给轴号（更老固件）。
         """
-        d = self._fault_detail
-        pairs = list(getattr(d, "fault_reasons", []) or []) if d else []
-        if not pairs:
-            st = st if st is not None else self.worker.state
-            pairs = list(getattr(st, "fault_reasons", []) or []) if st else []
+        pairs = self._fault_detail_pairs(st)
         parts = []
         for a, r in pairs:
             try:
@@ -1014,8 +1140,59 @@ class MainWindow(QMainWindow):
             QMessageBox.Cancel) == QMessageBox.Ok
 
     def _on_set_speed(self, percent: int):
-        self._submit(i18n.tr("全局限速 {percent}%", percent=percent),
-                     lambda arm: arm.set_speed(int(percent)), self._after_simple)
+        """应用整机页全局速度 —— 所有带速度的运动都以它为唯一来源（issue #54）。
+
+        主机侧不再乘任何页面速度：下发时直接把 percent/100 作为 SDK 的 speed 参数
+        （`movej`、两个就绪姿态、`move_p`、`movel`、点动）。同一个百分比仍写给固件
+        `0x21` 调速器，保留为硬件侧封顶；它没有读回命令，所以连接/复位/失能后
+        仍需重新对齐。
+        """
+        percent = max(0, min(100, int(percent)))
+        self._speed_percent = percent
+        self._speed_sync_pending = False        # 这次命令本身就是对齐
+        self._submit(i18n.tr("全局速度 {percent}%（所有运动都按此速度下发）",
+                             percent=percent),
+                     lambda arm: arm.set_speed(percent), self._after_simple)
+
+    @property
+    def _global_speed(self) -> float:
+        """所有带速度参数的运动下发的 speed（0..1.0）。"""
+        return self._speed_percent / 100.0
+
+    def _maybe_sync_speed(self, st) -> None:
+        """把固件 `0x21` 调速器对齐到整机页的当前值。
+
+        `0x21` **没有读回命令**，而固件里的调速器跨主机会话保持（SDK 文档：
+        "全局且持续，直到 reset 语义的调用"）。上一次会话为复测设的 10% 会留在
+        固件里：新会话里所有 movej 都被封在 10%，关节页把速度从 0.2 调到 0.8
+        也完全没有变化 —— 现场会报"关节页速度失效"。
+
+        连接/复位/失能后主动写一次，建立确定状态。零重力/急停中不写；臂处于
+        运动模式且仍使能时，要连续 0.5 s 几乎不动才写（避免在途运动中途提速）。
+        """
+        if not self._speed_sync_pending or st is None:
+            return
+        mode = getattr(st, "mode_name", "")
+        if mode in ("ZERO_G", "EMERGENCY"):
+            return
+        enabled = bool(getattr(st, "enabled", False))
+        if enabled and mode in _SPEED_SYNC_BLOCKED_MODES:
+            # 运动模式可能还在跑：连续若干拍位置几乎不变才当作已静止。
+            q = list(getattr(st, "q", []) or [])
+            prev = self._speed_sync_prev_q
+            still = (prev is not None and len(prev) == len(q)
+                     and max((abs(a - b) for a, b in zip(q, prev)),
+                             default=0.0) <= 2e-4)
+            self._speed_sync_still = self._speed_sync_still + 1 if still else 0
+            self._speed_sync_prev_q = q
+            if self._speed_sync_still < 10:     # 20 Hz × 10 = 0.5 s
+                return
+        self._speed_sync_prev_q = None
+        self._speed_sync_still = 0
+        self._speed_sync_pending = False
+        self._submit(i18n.tr("同步全局速度 {percent}%", percent=self._speed_percent),
+                     lambda arm: arm.set_speed(self._speed_percent),
+                     self._after_simple)
 
     def _on_status_now(self):
         def done(res):
@@ -1044,12 +1221,14 @@ class MainWindow(QMainWindow):
         plan = checks.plan_motion(cur, targets, self._settings.confirm_threshold)
         return (not plan.needs_confirm) or self._confirm_motion(plan)
 
-    def _on_movej(self, qs, speed, supersede: bool = False):
+    def _on_movej(self, qs, supersede: bool = False,
+                  resync_joint_targets: bool = False):
         if self._motion_denied("movej"):
             return
         st = self.worker.state
         if not self._delta_ok("movej", st.q if st is not None else None, qs):
             return
+        speed = self._global_speed
         if supersede and self.worker.busy:
             # 旁路写帧：在途的 move_l(wait=True) 会把所有者线程占住，排队等于等它走完。
             ok, why = self.worker.takeover_movej(qs, speed)
@@ -1062,7 +1241,9 @@ class MainWindow(QMainWindow):
         if supersede:
             self._log(i18n.tr("[INFO] 当前没有在途运动，按普通 movej 下发"))
         self._submit(i18n.tr("movej sp={speed:.2f}", speed=speed),
-                     lambda arm: arm.movej(qs, speed), self._after_move)
+                     lambda arm: arm.movej(qs, speed),
+                     lambda res: self._after_move(
+                         res, resync_joint_targets=resync_joint_targets))
 
     def _confirm_motion(self, plan) -> bool:
         return QMessageBox.warning(
@@ -1105,10 +1286,11 @@ class MainWindow(QMainWindow):
                      self._after_simple)
 
     # ================= 笛卡尔 =================
-    def _on_ready_pose(self, speed: float):
+    def _on_ready_pose(self):
         """笛卡尔页的「就绪姿态」—— 裁剪目标后走与关节页相同的 movej 路径。
 
-        幅度确认、运动解锁、忙态互斥全部复用 `_on_movej`，不另立一套闸门。
+        幅度确认、运动解锁、忙态互斥全部复用 `_on_movej`，不另立一套闸门；
+        速度也由整机页全局值统一提供。
         """
         st = self.worker.state
         n = int(getattr(st, "n", 0) or 0) if st is not None else 0
@@ -1121,7 +1303,8 @@ class MainWindow(QMainWindow):
                   for i in range(n)]
         self._log(i18n.tr("[INFO] 就绪姿态：movej 目标 {q}",
                           q=" ".join(f"{v:+.3f}" for v in target)))
-        self._on_movej(target, speed)
+        # 从笛卡尔页发起：到点后把关节页目标框回填到最终实测位。
+        self._on_movej(target, resync_joint_targets=True)
 
     def _on_get_tcp(self):
         def done(res):
@@ -1144,7 +1327,7 @@ class MainWindow(QMainWindow):
                 self.pages["cart"].show_ik_error(str(res.error))
         self._submit(i18n.tr("ik"), lambda arm: arm.ik(pose, seed), done)
 
-    def _on_movep(self, pose, speed):
+    def _on_movep(self, pose):
         if self._motion_denied("movep"):
             return
         cur = self.pages["cart"]._tcp
@@ -1153,20 +1336,20 @@ class MainWindow(QMainWindow):
             # 比让用户自己想起去点 [读取当前末端位姿] 更稳。
             self._log(i18n.tr("[INFO] 尚无当前位姿基线，先读一次 TCP 再判幅度"))
             self._submit(i18n.tr("读 TCP（movep 前置）"), lambda arm: arm.get_tcp().value,
-                         lambda res: self._movep_after_tcp(res, pose, speed))
+                         lambda res: self._movep_after_tcp(res, pose))
             return
-        self._movep_confirm_and_send(pose, speed, cur)
+        self._movep_confirm_and_send(pose, cur)
 
-    def _movep_after_tcp(self, res, pose, speed):
+    def _movep_after_tcp(self, res, pose):
         if not res.ok or res.value is None:
             self._log(i18n.tr(
                 "[WARN] 拒绝 movep — 读不到当前 TCP，无法判断幅度（{why}）",
                 why=res.error if not res.ok else i18n.tr("固件无应答")))
             return
         self.pages["cart"].show_tcp(res.value)
-        self._movep_confirm_and_send(pose, speed, res.value)
+        self._movep_confirm_and_send(pose, res.value)
 
-    def _movep_confirm_and_send(self, pose, speed, cur):
+    def _movep_confirm_and_send(self, pose, cur):
         plan = checks.plan_pose(cur, pose, self._settings.pose_confirm_pos,
                                 self._settings.pose_confirm_rot)
         if plan.needs_confirm:
@@ -1177,31 +1360,33 @@ class MainWindow(QMainWindow):
                     QMessageBox.Ok | QMessageBox.Cancel,
                     QMessageBox.Cancel) != QMessageBox.Ok:
                 return
+        speed = self._global_speed
         self._submit(i18n.tr("movep sp={speed:.2f}", speed=speed),
-                     lambda arm: arm.move_p(pose, speed), self._after_move)
+                     lambda arm: arm.move_p(pose, speed),
+                     lambda res: self._after_move(res, resync_joint_targets=True))
 
     # ================= 笛卡尔直线 / 点动 =================
-    def _on_movel(self, pose, speed):
+    def _on_movel(self, pose):
         if self._motion_denied("movel"):
             return
         cur = self.pages["cart"]._tcp
         if cur is None:
             self._log(i18n.tr("[INFO] 尚无当前位姿基线，先读一次 TCP 再判幅度"))
             self._submit(i18n.tr("读 TCP（movel 前置）"), lambda arm: arm.get_tcp().value,
-                         lambda res: self._movel_after_tcp(res, pose, speed))
+                         lambda res: self._movel_after_tcp(res, pose))
             return
-        self._movel_confirm_and_send(pose, speed, cur)
+        self._movel_confirm_and_send(pose, cur)
 
-    def _movel_after_tcp(self, res, pose, speed):
+    def _movel_after_tcp(self, res, pose):
         if not res.ok or res.value is None:
             self._log(i18n.tr(
                 "[WARN] 拒绝 movel — 读不到当前 TCP，无法判断幅度（{why}）",
                 why=res.error if not res.ok else i18n.tr("固件无应答")))
             return
         self.pages["cart"].show_tcp(res.value)
-        self._movel_confirm_and_send(pose, speed, res.value)
+        self._movel_confirm_and_send(pose, res.value)
 
-    def _movel_confirm_and_send(self, pose, speed, cur):
+    def _movel_confirm_and_send(self, pose, cur):
         plan = checks.plan_pose(cur, pose, self._settings.pose_confirm_pos,
                                 self._settings.pose_confirm_rot)
         if plan.needs_confirm:
@@ -1212,6 +1397,7 @@ class MainWindow(QMainWindow):
                     QMessageBox.Ok | QMessageBox.Cancel,
                     QMessageBox.Cancel) != QMessageBox.Ok:
                 return
+        speed = self._global_speed
         self._submit(i18n.tr("movel sp={speed:.2f}", speed=speed),
                      lambda arm: arm.move_l(pose, speed), self._after_movel)
 
@@ -1219,6 +1405,9 @@ class MainWindow(QMainWindow):
         if not res.ok:
             return
         plan = res.value
+        # 笛卡尔直线结束后，关节页目标框也回填最终实测位（真 SDK 的 q_final）。
+        self.pages["joint"].set_targets_from_q(
+            list(getattr(plan, "q_final", []) or []))
         settled = bool(getattr(plan, "settled", True))
         err = float(getattr(plan, "settle_err_rad", 0.0) or 0.0)
         if settled:
@@ -1231,11 +1420,12 @@ class MainWindow(QMainWindow):
                      lambda r: self.pages["cart"].show_tcp(r.value if r.ok else None))
 
     def _on_jog_step(self, axis: str, kind: str, amount: float, frame: str,
-                     speed: float, gen: int):
+                     gen: int):
         """点动的一步：读实测 TCP → 算一小步 → move_l。"""
         if self._motion_denied(i18n.tr("点动 {axis}", axis=axis)):
             self.pages["cart"].jog_result(gen, None)
             return
+        speed = self._global_speed
 
         def fn(arm):
             tcp = arm.get_tcp().value

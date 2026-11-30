@@ -25,7 +25,7 @@ def app():
 
 
 def _page():
-    return CartPage(settings_mod.Settings.load(None))
+    return CartPage()
 
 
 def _plan():
@@ -73,10 +73,9 @@ def test_release_finishes_the_current_step_and_stops_continuing(app):
 
         page._jog_press("Y", "translate", -1)
         assert len(steps) == 1
-        axis, kind, amount, frame, speed, gen = steps[0]
+        axis, kind, amount, frame, gen = steps[0]
         assert (axis, kind, frame) == ("Y", "translate", "base")
         assert amount == pytest.approx(-0.005)
-        assert speed == pytest.approx(settings_mod.Settings.load(None).default_speed)
 
         # 一段成功 → 按住时自动续段
         page.jog_result(gen, _ok_result())
@@ -176,7 +175,7 @@ def test_rotation_step_is_converted_to_radians_and_tool_frame(app):
         steps = []
         page.jog_step.connect(lambda *a: steps.append(a))
         page._jog_press("Z", "rotate", 1)
-        axis, kind, amount, frame, _, _ = steps[0]
+        axis, kind, amount, frame, _gen = steps[0]
         assert (axis, kind, frame) == ("Z", "rotate", "tool")
         assert amount == pytest.approx(10 * 3.141592653589793 / 180)
     finally:
@@ -350,7 +349,7 @@ def test_main_window_movel_is_gated_and_reads_tcp_afterwards(app):
         captured = []
         w._submit = lambda name, fn, cb=None: captured.append((name, fn, cb))
         target = (0.31, 0.0, 0.35, 3.1416, 0.0, 0.0)
-        w._on_movel(target, 0.1)
+        w._on_movel(target)
         assert len(captured) == 1
         name, fn, cb = captured[0]
         assert name.startswith("movel")

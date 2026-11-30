@@ -189,7 +189,7 @@ def test_movej_over_threshold_requires_confirm(win, monkeypatch):
     sent = _spy_submit(win, monkeypatch)
     _arm(win)
     win.worker._state = make_state(q=[0.0] * 7)
-    win._on_movej([1.5, 0, 0, 0, 0, 0, 0], 0.2)
+    win._on_movej([1.5, 0, 0, 0, 0, 0, 0])
     assert seen and "确认运动幅度" == seen[-1][1]
     assert not sent, "取消后仍下发了运动"
 
@@ -201,7 +201,7 @@ def test_movej_small_delta_sends_directly(win, monkeypatch):
     sent = _spy_submit(win, monkeypatch)
     _arm(win)
     win.worker._state = make_state(q=[0.0] * 7)
-    win._on_movej([0.05] * 7, 0.2)
+    win._on_movej([0.05] * 7)
     assert not seen, "小幅运动不该弹确认"
     assert len(sent) == 1
 
@@ -249,13 +249,13 @@ def test_zero_g_button_follows_actual_state(win):
 
 # ---------------------------------------------------------------- 运动闸门（唯一收口）
 MOTION_CALLS = [
-    ("movej", lambda w: w._on_movej([0.5] * 7, 0.2)),
-    ("ready_pose", lambda w: w._on_ready_pose(0.2)),
+    ("movej", lambda w: w._on_movej([0.5] * 7)),
+    ("ready_pose", lambda w: w._on_ready_pose()),
     ("move_js", lambda w: w._on_move_js([0.5] * 7, [0.0] * 7, None)),
     ("move_mit", lambda w: w._on_mit_one(0, 0.5, 0.0, 30.0, 2.0, 0.0)),
     ("move_mit_all", lambda w: w._on_mit_all([0.5] * 7, [0.0] * 7,
                                              [30.0] * 7, [2.0] * 7, [0.0] * 7)),
-    ("movep", lambda w: w._on_movep([0.35, 0.0, 0.30, 0.0, 0.0, 0.0], 0.2)),
+    ("movep", lambda w: w._on_movep([0.35, 0.0, 0.30, 0.0, 0.0, 0.0])),
     ("home", lambda w: w._on_ctrl_cmd("home")),
     ("zero_g", lambda w: w._on_zero_g(True)),
 ]
@@ -377,7 +377,18 @@ def test_status_strip_goes_blank_on_disconnect(win):
     win._apply_online(False, "拔线")
     win._tick()
     assert win.strip.mode_lbl.text() == "—", win.strip.mode_lbl.text()
-    assert win.strip.seq_val.text() == "—"
+    assert win.strip.drops_val.text() == "—"
+    assert win.strip.fps_val.text() == "—"
+
+
+def test_status_strip_shows_drops_and_fps_but_not_raw_seq(win):
+    """seq 只是帧序号；状态条显示它差分出的丢帧和帧率，原始值去整机页看。"""
+    st = make_state(mode=1, q=[0.5] * 7)
+    win.strip.update_from(st, drops=3, fps=99.6)
+    assert win.strip.drops_val.text() == "3"
+    assert win.strip.fps_val.text() == "100"
+    assert not hasattr(win.strip, "seq_val")
+    assert "seq" in win.strip.drops_val.toolTip()
 
 
 def test_fault_flag_cleared_on_disconnect(win):
@@ -402,7 +413,7 @@ def test_movej_refused_without_state_baseline(win, monkeypatch):
     win._connected = True
     win.unlock_cb.setChecked(True)
     win.worker._state = None
-    win._on_movej([0.5] * 7, 0.2)
+    win._on_movej([0.5] * 7)
     assert not sent, "无基线却下发了 movej"
 
 
@@ -432,7 +443,7 @@ def test_movep_reads_tcp_first_when_no_baseline(win, monkeypatch):
     win.unlock_cb.setChecked(True)
     win.pages["cart"]._tcp = None
 
-    win._on_movep([0.35, 0.0, 0.30, 0.0, 0.0, 0.0], 0.2)
+    win._on_movep([0.35, 0.0, 0.30, 0.0, 0.0, 0.0])
     assert submitted == ["读 TCP（movep 前置）"], submitted
 
     cbs["读 TCP（movep 前置）"](
@@ -455,7 +466,7 @@ def test_movep_refused_when_tcp_unreadable(win, monkeypatch):
     win.unlock_cb.setChecked(True)
     win.pages["cart"]._tcp = None
 
-    win._on_movep([0.35, 0.0, 0.30, 0.0, 0.0, 0.0], 0.2)
+    win._on_movep([0.35, 0.0, 0.30, 0.0, 0.0, 0.0])
     cbs["读 TCP（movep 前置）"](TaskResult("tcp", True, value=None))
     assert not any(n.startswith("movep") for n in submitted), submitted
 
@@ -469,7 +480,7 @@ def test_movep_with_baseline_asks_confirmation_when_over_threshold(win, monkeypa
     win._connected = True
     win.unlock_cb.setChecked(True)
     win.pages["cart"]._tcp = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
-    win._on_movep([0.5, 0.0, 0.30, 0.0, 0.0, 0.0], 0.2)
+    win._on_movep([0.5, 0.0, 0.30, 0.0, 0.0, 0.0])
     assert seen and not sent
 
 

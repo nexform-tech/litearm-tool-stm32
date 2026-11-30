@@ -7,8 +7,9 @@ S 曲线）`move_l`（固件笛卡尔直线规划）。
 
 * `move_p`：关节空间插值到目标位姿，不是直线；不需要固件笛卡尔规划；
 * `move_l`：末端沿起点→目标走直线，姿态 slerp；需要固件 `LITEARM_CART_PLAN`；
-* 点动：每一段都是"读当前 TCP → 算一小步 → `move_l`"，按住连续续段，松手
-  用 `movej` 到当前关节角受控收口。同样需要笛卡尔规划。
+* 点动：每一段都是"读当前 TCP → 算一小步 → `move_l`"；点一下走完一步，
+  按住连续续步。松手只停止续步，已经下发的一步会走完；要立即停下用
+  [停止点动]（`movej` 到当前关节角受控收口）。同样需要笛卡尔规划。
 
 ⚠ 点动的每一段都从**实测** TCP 起步，不做积分；段与段之间会停一下（到位判据），
 这是固件单槽位规划的代价。急停始终走顶栏的旁路，不受本页状态影响。
@@ -39,6 +40,14 @@ _AXES = (("X", "X"), ("Y", "Y"), ("Z", "Z"))
 def _jog_label(axis: str, sign: int, kind: str) -> str:
     prefix = "R" if kind == "rotate" else ""
     return f"{prefix}{axis}{'+' if sign > 0 else '−'}"
+
+
+def _is_plan_error(err) -> bool:
+    """固件规划拒绝（IK 无解 / 越限 / 路点超容量）—— 臂一步没动。"""
+    classes = tuple(cls for cls in (getattr(pa, "IKError", None),
+                                    getattr(pa, "CartesianPlanError", None))
+                    if cls is not None)
+    return bool(classes) and isinstance(err, classes)
 
 
 class CartPage(QWidget):
@@ -142,7 +151,7 @@ class CartPage(QWidget):
         self.cart_hint.setWordWrap(True)
 
         g_jog = group(
-            "点动（按住连续趋近，松手受控停止）",
+            "点动（点一下走完一步，按住连续走步；[停止点动] 立即停止）",
             row(TrLabel("坐标系"), self.frame,
                 TrLabel("平移步长"), self.trans_step,
                 TrLabel("旋转步长"), self.rot_step,
@@ -151,7 +160,8 @@ class CartPage(QWidget):
             self.jog_status,
             self.cart_hint,
             hint("⚠ 点动与 movel 需要固件编入笛卡尔规划；固件不支持时按钮保持灰色。"
-                 "每一段都从实测 TCP 重新起步，段间会停一下。"))
+                 "每一段都从实测 TCP 重新起步，段间会停一下。"
+                 "松手只停止续步，不取消已经下发的一步；要立即停下请点 [停止点动]。"))
 
         # ---------------- 目标位姿（movel/movep 与 ik 共用同一组输入） ----------------
         self.pose = PoseInput()
@@ -289,7 +299,12 @@ class CartPage(QWidget):
             return
         if self._jog_holding:
             return                     # 不支持同时按两个方向；松开再按
-        if self._busy and not self._jog_active:
+        if self._jog_active:
+            # 松手后上一步仍在走：不排队、不叠加，等它走完或显式停止。
+            self.jog_status.setText(
+                i18n.tr("正在完成当前步 —— 可点 [停止点动] 立即停止"))
+            return
+        if self._busy:
             self.jog_status.setText(i18n.tr("忙：等当前命令结束再点动"))
             return
         self._jog_holding = True
@@ -323,6 +338,10 @@ class CartPage(QWidget):
                                     getattr(pa, "MotionSupersededError", ()))
             if superseded or self._jog_stop_requested:
                 self._end_jog(i18n.tr("已停止"))
+            elif _is_plan_error(res.error):
+                # 规划失败时臂没有动；给出可执行的下一步，而不是只报错。
+                self._end_jog(i18n.tr(
+                    "点动失败（臂未移动）：{err} —— 尝试更小的步长", err=res.error))
             else:
                 self._end_jog(i18n.tr("点动失败：{err}", err=res.error))
             return
@@ -342,12 +361,11 @@ class CartPage(QWidget):
             return
         self._jog_holding = False
         if self._jog_in_flight:
-            # 松手立即受控停止：作废在途续段，movej 到当前实测角。
-            self._jog_stop_requested = True
-            self.jog_status.setText(i18n.tr("受控停止…"))
-            self.stop_req.emit()
+            # 松手只停止续步：已经下发的一步走完（issue #56 短按只走一小段）。
+            # 要立即停下走 [停止点动]（旁路 movej，作废在途规划）。
+            self.jog_status.setText(i18n.tr("完成当前步…"))
         else:
-            self._end_jog(i18n.tr("已停止"))
+            self._end_jog(i18n.tr("完成"))
 
     def _on_stop_clicked(self):
         self._jog_holding = False

@@ -60,7 +60,8 @@ def test_unsupported_firmware_disables_jog_and_movel(app):
         page.close()
 
 
-def test_press_starts_a_segment_and_release_stops_it(app):
+def test_release_finishes_the_current_step_and_stops_continuing(app):
+    """issue #56：松手只停止续步，已经下发的一步必须走完。"""
     page = _page()
     try:
         page.set_online(True)
@@ -83,13 +84,83 @@ def test_press_starts_a_segment_and_release_stops_it(app):
         assert page._jog_holding and page._jog_in_flight
 
         page._jog_release()
-        assert stops == [1], "松手必须发受控停止"
-        assert page._jog_stop_requested
+        assert stops == [], "松手不能取消已经下发的一步"
+        assert not page._jog_holding
+        assert page._jog_active and page._jog_in_flight
+        assert "完成当前步" in page.jog_status.text()
 
-        page.jog_result(steps[1][-1],
-                        TaskResult("点动", False,
-                                   error=pa.MotionSupersededError("superseded")))
+        page.jog_result(steps[1][-1], _ok_result())
         assert not page._jog_active and not page._jog_in_flight
+        assert page.jog_status.text() == "完成"
+    finally:
+        page.close()
+
+
+def test_a_short_click_completes_exactly_one_full_step(app):
+    """现场报告：选 50 mm，点一下就松开，臂只挪了一小段。"""
+    page = _page()
+    try:
+        page.set_online(True)
+        page.set_armed(True)
+        page.set_cart_supported(True)
+        page.trans_step.setCurrentIndex(3)          # 50 mm
+        steps, stops = [], []
+        page.jog_step.connect(lambda *a: steps.append(a))
+        page.stop_req.connect(lambda: stops.append(1))
+
+        page._jog_press("X", "translate", 1)
+        gen = steps[0][-1]
+        assert steps[0][2] == pytest.approx(0.050)
+        page._jog_release()                         # 短按后立刻松开
+
+        assert stops == []
+        assert len(steps) == 1, "单击不能变成连续点动"
+        page.jog_result(gen, _ok_result())
+        assert len(steps) == 1, "松开后不得再续段"
+        assert not page._jog_active
+        assert page.jog_status.text() == "完成"
+    finally:
+        page.close()
+
+
+def test_press_while_the_previous_step_is_finishing_is_ignored(app):
+    page = _page()
+    try:
+        page.set_online(True)
+        page.set_armed(True)
+        page.set_cart_supported(True)
+        steps = []
+        page.jog_step.connect(lambda *a: steps.append(a))
+        page._jog_press("X", "translate", 1)
+        page._jog_release()
+
+        page._jog_press("Z", "rotate", 1)          # 上一步还在走
+
+        assert len(steps) == 1, "不能在在途一步后面排队叠加"
+        assert "当前步" in page.jog_status.text()
+        assert page._jog_active
+    finally:
+        page.close()
+
+
+def test_planning_failure_suggests_a_smaller_step(app):
+    page = _page()
+    try:
+        page.set_online(True)
+        page.set_armed(True)
+        page.set_cart_supported(True)
+        steps = []
+        page.jog_step.connect(lambda *a: steps.append(a))
+        page.trans_step.setCurrentIndex(3)          # 50 mm
+        page._jog_press("X", "translate", 1)
+
+        page.jog_result(steps[0][-1],
+                        TaskResult("点动", False,
+                                   error=pa.CartesianPlanError(
+                                       "固件笛卡尔规划失败: 路点 IK 无解 (err=1)")))
+
+        assert not page._jog_active
+        assert "更小的步长" in page.jog_status.text()
     finally:
         page.close()
 
@@ -234,8 +305,10 @@ def test_main_window_routes_a_jog_step_through_the_motion_gate(app):
         assert len(captured) == 2, "按住时必须自动续段"
 
         page._jog_release()
+        assert len(captured) == 2, "松手只停止续步，不能再下发停止帧"
+        page._on_stop_clicked()
         assert arm.frames and arm.frames[-1][0] == _P.CMD_MOVE_J, \
-            "松手必须受控停止（movej 到当前关节角）"
+            "停止点动必须受控停止（movej 到当前关节角）"
     finally:
         w.close()
 

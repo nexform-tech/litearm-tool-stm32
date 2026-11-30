@@ -669,6 +669,13 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '平移步长': 'Translation step',
  '旋转步长': 'Rotation step',
  '速度倍率 (0..1)': 'Speed scale (0..1)',
+ '当前角（实测）': 'Current angles (measured)',
+ '上面的输入框是目标角（指令），不会自动跟随实测；'
+ '实测角见本组顶部的「当前角」。': 'The input boxes above are target angles (commands), '
+                           'not a live readout; the measured angles are shown under '
+                           '"Current angles (measured)" at the top of this group.',
+ '同步全局速度 {percent}%': 'Sync global speed {percent}%',
+ '实际下发 {speed:.3f}（全局 {percent}%）': 'Sends {speed:.3f} (global {percent}%)',
  '已离线': 'Offline',
  '运动已锁定': 'Motion locked',
  'FAULT/急停锁存': 'FAULT/emergency stop latched',

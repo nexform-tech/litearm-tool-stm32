@@ -9,6 +9,7 @@ from PyQt5.QtCore import pyqtSignal
 from PyQt5.QtWidgets import (QCheckBox, QComboBox, QGridLayout, QLabel,
                              QPushButton, QVBoxLayout, QWidget)
 
+from litetool import i18n
 from litetool.gui.i18n_ui import TrButton, TrCheckBox, TrLabel, tr_tooltip
 from litetool.gui.pages.common import (JointRow, LockBanner, group, hint, note,
                                        row, spin)
@@ -37,7 +38,16 @@ class JointPage(QWidget):
 
         # ---------------- movej ----------------
         self.mj_row = JointRow()
+        #: 实测角只读显示 —— 目标输入框是**指令**，不能拿来做遥测（见 `fill_from`）。
+        self.cur_lbl = QLabel("—")
+        self.cur_lbl.setWordWrap(True)
+        self.cur_lbl.setStyleSheet("color:#61afef;")
         self.mj_speed = spin(0.01, settings.speed_max_ui, settings.default_speed, 0.05)
+        #: 整机页全局倍率（只读显示用）—— 实际下发 = 本页速度 × 全局 / 100。
+        self._global_percent = 100
+        self.eff_lbl = QLabel("")
+        self.eff_lbl.setStyleSheet("color:#8a97a4;font-size:12px;")
+        self.mj_speed.valueChanged.connect(lambda _=None: self._refresh_eff())
         self.btn_mj = TrButton("下发 movej")
         self.btn_mj.clicked.connect(self._emit_mj)
         self.btn_ready = TrButton("就绪姿态")
@@ -57,10 +67,13 @@ class JointPage(QWidget):
         # 就绪姿态单独一行压在关节输入上方：原来挤在速度/接管/下发中间，
         # 现场反馈"根本找不到"（issue #42）。
         g_mj = group("move_j —— 关节轨迹（绝对角 rad，固件 S 曲线自完成 + 到位静止保持）",
+                     row(TrLabel("当前角（实测）"), self.cur_lbl),
                      row(self.btn_ready),
                      self.mj_row,
-                     row(TrLabel("速度倍率 (0..1)"), self.mj_speed,
-                         self.sup_cb, self.btn_mj))
+                     row(TrLabel("速度倍率 (0..1)"), self.mj_speed, self.eff_lbl,
+                         self.sup_cb, self.btn_mj),
+                     note("上面的输入框是目标角（指令），不会自动跟随实测；"
+                          "实测角见本组顶部的「当前角」。"))
 
         # ---------------- move_js ----------------
         self.js_q = JointRow()
@@ -122,6 +135,21 @@ class JointPage(QWidget):
         lay.addWidget(g_mm)
         lay.addWidget(g_ma)
         lay.addStretch(1)
+        self._refresh_eff()
+
+    # ---------------- 全局倍率 ----------------
+    def set_global_speed(self, percent: int):
+        """主窗口在整机页应用倍率后注入 —— 本页只用于显示实际下发速度。"""
+        self._global_percent = max(0, min(100, int(percent)))
+        self._refresh_eff()
+
+    def _refresh_eff(self):
+        eff = self.mj_speed.value() * self._global_percent / 100.0
+        self.eff_lbl.setText(i18n.tr("实际下发 {speed:.3f}（全局 {percent}%）",
+                                     speed=eff, percent=self._global_percent))
+
+    def retranslate(self):
+        self._refresh_eff()
 
     # ---------------- 关节数 ----------------
     def set_joints(self, n: int):
@@ -206,15 +234,35 @@ class JointPage(QWidget):
                           [self.ma_kp.value()] * n, [self.ma_kd.value()] * n,
                           self.ma_tau.value())
 
+    def set_targets_from_q(self, qs):
+        """用**一条成功运动后的最终实测位**重填目标框。
+
+        与 `fill_from` 的周期播种不同：这是运动收尾，臂已经停在新位置，旧目标
+        再留着会让下一次 [下发 movej] 重放一个过期点位 —— "回零后仍显示就绪
+        姿态"就是这个现象。用户正在输入时不会被触发（只在任务成功回调里调用）。
+        """
+        qs = list(qs or [])
+        if not qs:
+            return
+        self.mj_row.set_value(qs)
+        self.js_q.set_value(qs)
+        self.ma_q.set_value(qs)
+        self._seeded = True
+
     # ---------------- 便捷：把当前实测角灌进目标输入 ----------------
     def fill_from(self, st):
-        """只在**首次**收到状态时把实测位填进目标输入框。
+        """刷新顶部**实测角**；目标输入框只在**首次**收到状态时填一次。
 
         ⚠ 这些框是**指令**，不是遥测。原实现每 50 ms 无条件覆写 —— 用户敲进去的
         数字还没松开键盘就被实测值盖掉，表现是"根本无法输入"（现场实测）。
-        要刷新显示请用总览页的状态表；目标值只由用户或显式按钮决定。
+        实测角因此单独显示在只读的「当前角」里；目标值只由用户或显式按钮决定。
         """
-        if st is None or st.n == 0 or self._seeded:
+        if st is None or st.n == 0:
+            self.cur_lbl.setText("—")
+            return
+        self.cur_lbl.setText("  ".join(
+            f"J{i + 1} {q:+.3f}" for i, q in enumerate(st.q)))
+        if self._seeded:
             return
         qs = st.q
         self.mj_row.set_value(qs)

@@ -18,7 +18,7 @@ from PyQt5.QtWidgets import QApplication                     # noqa: E402
 
 from litetool import settings as settings_mod                # noqa: E402
 from litetool.gui.main_window import MainWindow              # noqa: E402
-from tests.fake_arm import FakeArm                           # noqa: E402
+from tests.fake_arm import FakeArm, make_state               # noqa: E402
 
 
 def pump(app, pred, timeout=4.0):
@@ -71,6 +71,34 @@ def test_home_confirmed_reaches_sdk(win, monkeypatch):
     assert pump(app, lambda: calls_of(arm, "home"))
 
 
+def test_home_resyncs_joint_targets(win, monkeypatch):
+    """回零成功后目标框必须跟到最终实测位，不能留着就绪姿态。"""
+    from PyQt5.QtWidgets import QMessageBox
+    from litetool.gui.pages.joint_page import READY_POSE
+    w, arm, app = win
+    monkeypatch.setattr("litetool.gui.main_window.QMessageBox.question",
+                        lambda *a, **k: QMessageBox.Ok)
+    w.pages["joint"].mj_row.set_value(list(READY_POSE))
+    w._on_ctrl_cmd("home")
+    assert pump(app, lambda: calls_of(arm, "home"))
+    expected = [0.1 * i for i in range(7)]      # FakeArm home 的最终实测位
+    assert pump(app, lambda: w.pages["joint"].mj_row.value() == pytest.approx(expected))
+
+
+def test_joint_movej_does_not_overwrite_a_fresh_target(win, monkeypatch):
+    """关节页自己下发的 movej 结束后，不能把操作员刚输入的下一目标冲掉。"""
+    from PyQt5.QtWidgets import QMessageBox
+    w, arm, app = win
+    monkeypatch.setattr("litetool.gui.main_window.QMessageBox.warning",
+                        lambda *a, **k: QMessageBox.Ok)
+    w.pages["joint"].mj_row.set_value([1.0] * 7)
+    w._on_movej([0.0] * 7, 0.2)
+    assert pump(app, lambda: calls_of(arm, "movej"))
+    time.sleep(0.05)
+    app.processEvents()
+    assert w.pages["joint"].mj_row.value() == [1.0] * 7
+
+
 def test_clear_faults_and_reset_reach_sdk(win, monkeypatch):
     from PyQt5.QtWidgets import QMessageBox
     w, arm, app = win
@@ -85,11 +113,63 @@ def test_clear_faults_and_reset_reach_sdk(win, monkeypatch):
 def test_speed_and_park_reach_sdk(win):
     w, arm, app = win
     w._on_set_speed(35)
-    assert pump(app, lambda: calls_of(arm, "set_speed"))
-    assert calls_of(arm, "set_speed")[0][1] == 35
+    assert pump(app, lambda: any(c[1] == 35 for c in calls_of(arm, "set_speed")))
     assert w._speed_percent == 35
     w.pages["machine"].park_req.emit()
     assert pump(app, lambda: calls_of(arm, "park"))
+
+
+def _arm_speed_sync(w):
+    """测试里显式重置"待对齐"状态 —— 不依赖 QTimer 有没有先跑过。"""
+    w._speed_sync_pending = True
+    w._speed_sync_prev_q = None
+    w._speed_sync_still = 0
+
+
+def test_connect_syncs_firmware_governor_when_idle(win):
+    """上次会话残留的固件限速必须在新会话里被清掉 —— 0x21 没有读回命令。"""
+    w, arm, app = win
+    arm.calls.clear()
+    _arm_speed_sync(w)
+    w.worker._state = make_state(n=7, mode=0, flags=0)      # INIT / disabled
+    w._tick()
+    assert pump(app, lambda: calls_of(arm, "set_speed"))
+    assert calls_of(arm, "set_speed")[0][1] == 100
+
+
+def test_governor_sync_waits_while_joints_move(win):
+    w, arm, app = win
+    arm.calls.clear()
+    _arm_speed_sync(w)
+    for i in range(12):
+        w.worker._state = make_state(n=7, mode=1, flags=0x200,
+                                     q=[0.1 + 0.01 * i] * 7)
+        w._tick()
+    app.processEvents()
+    time.sleep(0.05)
+    app.processEvents()
+    assert not calls_of(arm, "set_speed")
+
+
+def test_governor_sync_after_arm_holds_still(win):
+    """使能 + MOVE_J 的静止保持：连续 0.5 s 不动后允许对齐。"""
+    w, arm, app = win
+    arm.calls.clear()
+    _arm_speed_sync(w)
+    st = make_state(n=7, mode=1, flags=0x200)               # enabled, MOVE_J
+    for _ in range(12):
+        w.worker._state = st
+        w._tick()
+    assert pump(app, lambda: calls_of(arm, "set_speed"))
+    assert calls_of(arm, "set_speed")[0][1] == 100
+
+
+def test_global_speed_updates_joint_effective_label(win):
+    w, arm, app = win
+    w._on_set_speed(50)
+    assert pump(app, lambda: any(c[1] == 50 for c in calls_of(arm, "set_speed")))
+    text = w.pages["joint"].eff_lbl.text()
+    assert "0.100" in text and "50%" in text
 
 
 def test_global_speed_scales_movej_and_ready_pose(win, monkeypatch):
@@ -164,10 +244,14 @@ def test_cart_ready_pose_reaches_sdk(win, monkeypatch):
     w, arm, app = win
     monkeypatch.setattr("litetool.gui.main_window.QMessageBox.warning",
                         lambda *a, **k: QMessageBox.Ok)
+    w.pages["joint"].mj_row.set_value([2.0] * 7)
     w.pages["cart"].btn_ready.click()
     assert pump(app, lambda: calls_of(arm, "movej"))
     q, _speed = calls_of(arm, "movej")[0][1]
     assert q == list(READY_POSE)
+    # 笛卡尔页发起的就绪姿态到点后，关节页目标框回填最终实测位。
+    assert pump(app, lambda: w.pages["joint"].mj_row.value()
+                == pytest.approx([0.1 * i for i in range(7)]))
 
 
 def test_move_js_mit_one_mit_all_reach_sdk(win, monkeypatch):

@@ -53,6 +53,9 @@ from litetool.sdk_worker import SdkWorker, exit_zero_g_and_hold
 
 TICK_MS = 50          # 20Hz：状态条/表格刷新
 PLOT_MS = 33          # 30Hz：曲线重绘
+#: 这些模式下臂可能正在动（或零重力/急停锁存）—— 不要改写固件调速器。
+_SPEED_SYNC_BLOCKED_MODES = frozenset(
+    {"MOVE_J", "MOVE_P", "MOVE_JS", "MOVE_MIT", "MIT_ALL", "ZERO_G", "EMERGENCY"})
 
 
 class MainWindow(QMainWindow):
@@ -81,6 +84,13 @@ class MainWindow(QMainWindow):
         #: 就绪姿态 sp=0.20"仍按 0.20 跑，现场会以为没生效（2026-11-30 反馈）。
         #: 乘完再下发：有效速度 = sp × 倍率，固件仍会再按同一个倍率封顶。
         self._speed_percent = 100
+        #: 连接/复位/失能后是否还要把固件调速器对齐到 `_speed_percent`。
+        #: `0x21` **没有读回命令**，而固件里的调速器跨主机会话保持 —— 上次会话
+        #: 留下的低百分比会让新会话里关节页的速度倍率看起来完全无效
+        #: （2026-11-30 现场反馈：复测时设的 10% 一直留在固件里）。
+        self._speed_sync_pending = False
+        self._speed_sync_prev_q = None
+        self._speed_sync_still = 0
         self._n = 0
         self._connected = False
         self._upgrading = False          # 固件升级中：连接/解锁一律禁用
@@ -499,9 +509,18 @@ class MainWindow(QMainWindow):
     def _after_simple(self, res):
         pass
 
-    def _after_move(self, res):
+    def _after_move(self, res, resync_joint_targets: bool = False):
         if res.ok:
             self._log(i18n.tr("[OK] 已到位"))
+            if resync_joint_targets:
+                # 从别的页面发起的运动（home / movep / 笛卡尔就绪姿态）结束后，
+                # 关节页目标框回填最终实测位 —— 回零后仍显示就绪姿态、或笛卡尔
+                # 运动后目标还是旧点位，都会让下一次 [下发 movej] 重放过期目标
+                # （现场反馈 2026-11-30）。关节页自己发的 movej 不覆盖，避免把
+                # 操作员正在下一轮输入的数字冲掉。
+                st = getattr(res, "value", None)
+                self.pages["joint"].set_targets_from_q(
+                    list(getattr(st, "q", []) or []) if st is not None else [])
 
     # ================= 串口 =================
     def _refresh_ports(self):
@@ -587,6 +606,8 @@ class MainWindow(QMainWindow):
 
     def _apply_online(self, onl: bool, why: str = ""):
         self._connected = onl
+        # 固件调速器跨会话保持：每次连上都重新对齐一次整机页的值。
+        self._speed_sync_pending = bool(onl)
         self.btn_conn.setText(i18n.tr("断开") if onl else i18n.tr("连接"))
         if self._upgrading:
             self.btn_conn.setText(i18n.tr("连接"))
@@ -829,9 +850,9 @@ class MainWindow(QMainWindow):
         self.pages["install"].update_from(st)
         self.pages["activation"].update_from(st)
         self.pages["activation"].set_firmware(self.worker.firmware)
-        if st is not None:
-            self.pages["cart"].set_seed_q(st.q)
-            self.pages["joint"].fill_from(st)
+        self.pages["cart"].set_seed_q(st.q if st is not None else None)
+        self.pages["joint"].fill_from(st)
+        self._maybe_sync_speed(st)
         self._sync_fault_detail(st)
         self.pages["fault"].update_from(st, self._fault_detail)
         # 事件历史：只记**新出现**的 (轴, 原因)；清故障后快照随之清空
@@ -911,7 +932,9 @@ class MainWindow(QMainWindow):
                 return
             if not self._confirm_home():
                 return
-            self._submit(i18n.tr("回零 home"), lambda arm: arm.home(), self._after_move)
+            self._submit(i18n.tr("回零 home"), lambda arm: arm.home(),
+                         lambda res: self._after_move(
+                             res, resync_joint_targets=True))
         elif name == "clear_faults":
             if not self._confirm_clear_faults():
                 return
@@ -926,12 +949,19 @@ class MainWindow(QMainWindow):
                          self._after_simple)
         elif name == "disable":
             self._submit(i18n.tr("失能 disable"), lambda arm: arm.disable(),
-                         self._after_simple)
+                         self._after_disabled)
 
     def _after_reset(self, res):
         if res.ok:
             # 复位退出 EMERGENCY 后必须重新锁定：旧解锁态不该跨过急停继续有效
             self._relock(i18n.tr("已复位"))
+            # 复位属于"reset 语义"，固件调速器可能已回到 100% —— 下一拍再对齐。
+            self._speed_sync_pending = True
+
+    def _after_disabled(self, res):
+        if res.ok:
+            # 失能后不可能有在途运动：下一拍把固件调速器对齐到整机页。
+            self._speed_sync_pending = True
 
     def _confirm_home(self) -> bool:
         cur = ""
@@ -1031,6 +1061,8 @@ class MainWindow(QMainWindow):
         """
         percent = max(0, min(100, int(percent)))
         self._speed_percent = percent
+        self._speed_sync_pending = False        # 这次命令本身就是对齐
+        self.pages["joint"].set_global_speed(percent)
         self._submit(i18n.tr("全局速度 {percent}%（所有运动按此比例缩放）",
                              percent=percent),
                      lambda arm: arm.set_speed(percent), self._after_simple)
@@ -1042,6 +1074,41 @@ class MainWindow(QMainWindow):
     def _scale_speed(self, speed: float) -> float:
         """按全局倍率缩放单条轨迹的 speed（只降不升）。"""
         return max(0.0, min(1.0, float(speed) * self._speed_scale))
+
+    def _maybe_sync_speed(self, st) -> None:
+        """把固件 `0x21` 调速器对齐到整机页的当前值。
+
+        `0x21` **没有读回命令**，而固件里的调速器跨主机会话保持（SDK 文档：
+        "全局且持续，直到 reset 语义的调用"）。上一次会话为复测设的 10% 会留在
+        固件里：新会话里所有 movej 都被封在 10%，关节页把速度从 0.2 调到 0.8
+        也完全没有变化 —— 现场会报"关节页速度失效"。
+
+        连接/复位/失能后主动写一次，建立确定状态。零重力/急停中不写；臂处于
+        运动模式且仍使能时，要连续 0.5 s 几乎不动才写（避免在途运动中途提速）。
+        """
+        if not self._speed_sync_pending or st is None:
+            return
+        mode = getattr(st, "mode_name", "")
+        if mode in ("ZERO_G", "EMERGENCY"):
+            return
+        enabled = bool(getattr(st, "enabled", False))
+        if enabled and mode in _SPEED_SYNC_BLOCKED_MODES:
+            # 运动模式可能还在跑：连续若干拍位置几乎不变才当作已静止。
+            q = list(getattr(st, "q", []) or [])
+            prev = self._speed_sync_prev_q
+            still = (prev is not None and len(prev) == len(q)
+                     and max((abs(a - b) for a, b in zip(q, prev)),
+                             default=0.0) <= 2e-4)
+            self._speed_sync_still = self._speed_sync_still + 1 if still else 0
+            self._speed_sync_prev_q = q
+            if self._speed_sync_still < 10:     # 20 Hz × 10 = 0.5 s
+                return
+        self._speed_sync_prev_q = None
+        self._speed_sync_still = 0
+        self._speed_sync_pending = False
+        self._submit(i18n.tr("同步全局速度 {percent}%", percent=self._speed_percent),
+                     lambda arm: arm.set_speed(self._speed_percent),
+                     self._after_simple)
 
     def _on_status_now(self):
         def done(res):
@@ -1070,7 +1137,8 @@ class MainWindow(QMainWindow):
         plan = checks.plan_motion(cur, targets, self._settings.confirm_threshold)
         return (not plan.needs_confirm) or self._confirm_motion(plan)
 
-    def _on_movej(self, qs, speed, supersede: bool = False):
+    def _on_movej(self, qs, speed, supersede: bool = False,
+                  resync_joint_targets: bool = False):
         if self._motion_denied("movej"):
             return
         st = self.worker.state
@@ -1089,7 +1157,9 @@ class MainWindow(QMainWindow):
         if supersede:
             self._log(i18n.tr("[INFO] 当前没有在途运动，按普通 movej 下发"))
         self._submit(i18n.tr("movej sp={speed:.2f}", speed=speed),
-                     lambda arm: arm.movej(qs, speed), self._after_move)
+                     lambda arm: arm.movej(qs, speed),
+                     lambda res: self._after_move(
+                         res, resync_joint_targets=resync_joint_targets))
 
     def _confirm_motion(self, plan) -> bool:
         return QMessageBox.warning(
@@ -1148,7 +1218,8 @@ class MainWindow(QMainWindow):
                   for i in range(n)]
         self._log(i18n.tr("[INFO] 就绪姿态：movej 目标 {q}",
                           q=" ".join(f"{v:+.3f}" for v in target)))
-        self._on_movej(target, speed)
+        # 从笛卡尔页发起：到点后把关节页目标框回填到最终实测位。
+        self._on_movej(target, speed, resync_joint_targets=True)
 
     def _on_get_tcp(self):
         def done(res):
@@ -1206,7 +1277,8 @@ class MainWindow(QMainWindow):
                     QMessageBox.Cancel) != QMessageBox.Ok:
                 return
         self._submit(i18n.tr("movep sp={speed:.2f}", speed=speed),
-                     lambda arm: arm.move_p(pose, speed), self._after_move)
+                     lambda arm: arm.move_p(pose, speed),
+                     lambda res: self._after_move(res, resync_joint_targets=True))
 
     # ================= 笛卡尔直线 / 点动 =================
     def _on_movel(self, pose, speed):
@@ -1248,6 +1320,9 @@ class MainWindow(QMainWindow):
         if not res.ok:
             return
         plan = res.value
+        # 笛卡尔直线结束后，关节页目标框也回填最终实测位（真 SDK 的 q_final）。
+        self.pages["joint"].set_targets_from_q(
+            list(getattr(plan, "q_final", []) or []))
         settled = bool(getattr(plan, "settled", True))
         err = float(getattr(plan, "settle_err_rad", 0.0) or 0.0)
         if settled:

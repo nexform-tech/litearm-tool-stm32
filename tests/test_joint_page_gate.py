@@ -63,6 +63,28 @@ def test_fill_from_does_not_overwrite_user_edits():
     assert p.mj_row.value() == [5.0] * 7
 
 
+def test_fill_from_keeps_current_angle_live_after_seeding():
+    """目标框只播种一次，但「当前角」必须每拍更新 —— 现场要能看到实测角。"""
+    from types import SimpleNamespace
+    p = _page()
+    p.set_online(True)
+    p.fill_from(SimpleNamespace(n=7, q=[0.1 * i for i in range(7)]))
+    p.mj_row.set_value([5.0] * 7)              # 用户输入
+    p.fill_from(SimpleNamespace(n=7, q=[0.2 * i for i in range(7)]))
+    assert p.mj_row.value() == [5.0] * 7
+    assert "J7 +1.200" in p.cur_lbl.text()
+    p.fill_from(None)
+    assert p.cur_lbl.text() == "—"
+
+
+def test_effective_speed_follows_global_factor():
+    p = _page()
+    p.mj_speed.setValue(0.4)
+    p.set_global_speed(50)
+    assert "0.200" in p.eff_lbl.text()
+    assert "50%" in p.eff_lbl.text()
+
+
 def test_reconnect_reseeds():
     from types import SimpleNamespace
     p = _page()

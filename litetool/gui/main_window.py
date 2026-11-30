@@ -853,12 +853,14 @@ class MainWindow(QMainWindow):
             self._fault_blocked = faulted
             for key in ("joint", "cart", "zerog"):
                 self.pages[key].set_fault_blocked(faulted)
+            if faulted:
+                # 锁存瞬间先把完整证据写进日志，再收回解锁 —— 无论之前是否解锁过，
+                # 都必须能回答"为什么锁"（issue #55：armed 分支只剩一句笼统的
+                # "检测到 FAULT/急停锁存"，flags/joint_fault/原因全部丢失）。
+                self._log_fault_snapshot(st)
             self._set_armed(self._armed)
             if faulted and self._armed:
                 self._relock(i18n.tr("检测到 FAULT/急停锁存"))
-            elif faulted:
-                self._log(i18n.tr("[WARN] 故障: {detail}",
-                                  detail=self._fault_summary(st) or st.fault_detail))
             d = self._fault_detail
             pairs = list(getattr(d, "fault_reasons", []) or []) if d else \
                 list(getattr(st, "fault_reasons", []) or [])
@@ -956,6 +958,9 @@ class MainWindow(QMainWindow):
             return
         if jf == self._last_fault_bits or self._fault_query_inflight:
             return
+        # 位图变了：上一份 0x51 结果不再描述当前锁存，先清掉再查。
+        # 否则新故障的日志/表格会挂着旧原因（issue #55 的证据必须对得上）。
+        self._fault_detail = None
         self._last_fault_bits = jf
         self._fault_query_inflight = True
         self._submit(i18n.tr("读故障详情"), lambda arm: arm.get_fault_detail(),
@@ -966,8 +971,95 @@ class MainWindow(QMainWindow):
         if res.ok:
             self._fault_detail = res.value
             self.pages["fault"].update_from(self.worker.state, self._fault_detail)
+            # 0x51 是异步应答，锁存那一刻的快照里通常还没有原因 —— 到货后补一条。
+            self._log_fault_detail_51()
         else:
             self._log(i18n.tr("[WARN] 故障详情不可用: {text}", text=res.text))
+
+    def _fault_detail_pairs(self, st=None):
+        """`(轴, 原因码)` 列表；0x51 结果优先，其次状态帧自带的原因。
+
+        1.12.3 起状态帧不再携带原因（`fault_reason` 恒空），必须等 0x51。
+        """
+        d = self._fault_detail
+        pairs = list(getattr(d, "fault_reasons", []) or []) if d else []
+        if not pairs:
+            st = st if st is not None else self.worker.state
+            pairs = list(getattr(st, "fault_reasons", []) or []) if st else []
+        return pairs
+
+    def _fault_snapshot_fields(self, st) -> dict:
+        """故障锁存的机器可读快照（JSONL `fields`）—— issue #55。"""
+        d = self._fault_detail
+        pairs = self._fault_detail_pairs(st)
+        fields = {
+            "mode": getattr(st, "mode_name", "?"),
+            "enabled": bool(getattr(st, "enabled", False)),
+            "armed": bool(self._armed),
+            "flags": int(getattr(st, "flags", 0) or 0),
+            "flag_names": list(getattr(st, "flag_names", []) or []),
+            "joint_fault": int(getattr(st, "joint_fault", 0) or 0),
+            "fault_axes": list(getattr(st, "fault_axes", []) or []),
+            "fault_reasons": [[int(a), int(r)] for a, r in pairs],
+            "fault_detail": str(getattr(st, "fault_detail", "")),
+            "fault_detail_available": bool(
+                getattr(st, "fault_detail_available", False)),
+        }
+        if d is not None:
+            fields["fault_51"] = {
+                "fault_tick": int(getattr(d, "fault_tick", 0) or 0),
+                "fault_cause": int(getattr(d, "fault_cause", 0) or 0),
+                "fault_reasons": [[int(a), int(r)]
+                                  for a, r in getattr(d, "fault_reasons", []) or []],
+                "drop_hold_reason": int(getattr(d, "drop_hold_reason", 0) or 0),
+            }
+        return fields
+
+    def _log_fault_snapshot(self, st) -> None:
+        """故障/急停锁存瞬间的完整快照 —— 解锁与否都要留下原因（issue #55）。"""
+        axes = "、".join(f"J{a + 1}" for a in getattr(st, "fault_axes", []) or []) or "—"
+        names = ",".join(getattr(st, "flag_names", []) or []) or "—"
+        reasons = self._fault_summary(st) or "—"
+        self._log(
+            i18n.tr("[WARN] 故障锁存快照：mode={mode} enabled={enabled} "
+                    "flags=0x{flags:04X}[{names}] joint_fault=0x{joint_fault:04X} "
+                    "断轴={axes} 原因={reasons}",
+                    mode=getattr(st, "mode_name", "?"),
+                    enabled=bool(getattr(st, "enabled", False)),
+                    flags=int(getattr(st, "flags", 0) or 0),
+                    names=names,
+                    joint_fault=int(getattr(st, "joint_fault", 0) or 0),
+                    axes=axes, reasons=reasons),
+            category="fault", event="fault.latched",
+            fields=self._fault_snapshot_fields(st))
+
+    def _log_fault_detail_51(self) -> None:
+        """0x51 应答到了 —— 把按轴原因和 drop_hold 原因补进日志。"""
+        d = self._fault_detail
+        if d is None:
+            return
+        pairs = list(getattr(d, "fault_reasons", []) or [])
+        axes = "、".join(f"J{a + 1}" for a, _ in pairs) or "—"
+        reasons = "、".join(f"J{a + 1}={r}" for a, r in pairs) or "—"
+        st = self.worker.state
+        self._log(
+            i18n.tr("[WARN] 故障详情 0x51：fault_tick={tick} cause={cause} "
+                    "断轴={axes} 原因={reasons} drop_hold={drop}",
+                    tick=int(getattr(d, "fault_tick", 0) or 0),
+                    cause=int(getattr(d, "fault_cause", 0) or 0),
+                    axes=axes, reasons=reasons,
+                    drop=int(getattr(d, "drop_hold_reason", 0) or 0)),
+            category="fault", event="fault.detail",
+            fields={
+                "fault_tick": int(getattr(d, "fault_tick", 0) or 0),
+                "fault_cause": int(getattr(d, "fault_cause", 0) or 0),
+                "fault_axes": [int(a) for a, _ in pairs],
+                "fault_reasons": [[int(a), int(r)] for a, r in pairs],
+                "drop_hold_reason": int(getattr(d, "drop_hold_reason", 0) or 0),
+                "mode": getattr(st, "mode_name", "?") if st is not None else None,
+                "joint_fault": (int(getattr(st, "joint_fault", 0) or 0)
+                                if st is not None else None),
+            })
 
     def _fault_summary(self, st=None) -> str:
         """故障轴 + 原因，例 `J4: CAN 反馈丢失`。
@@ -975,11 +1067,7 @@ class MainWindow(QMainWindow):
         优先用 0x51 查询结果；没有时回退到状态帧自带的 `fault_reason`
         （1.12.2）或只给轴号（更老固件）。
         """
-        d = self._fault_detail
-        pairs = list(getattr(d, "fault_reasons", []) or []) if d else []
-        if not pairs:
-            st = st if st is not None else self.worker.state
-            pairs = list(getattr(st, "fault_reasons", []) or []) if st else []
+        pairs = self._fault_detail_pairs(st)
         parts = []
         for a, r in pairs:
             try:

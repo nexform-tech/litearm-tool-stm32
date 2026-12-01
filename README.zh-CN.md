@@ -48,6 +48,7 @@ GUI 主线程 ──submit(fn)──▶ 任务队列 ──▶ SdkWorker 线程 
 | | **关节** | `move_j` / `move_js` / 单关节 `move_mit` / 整臂 `move_mit_all`；实测角实时显示与 [填入当前角]；一键就绪姿态 `[0, 0.5, 0, -1, 0, 0.6, 0]`（按轴数裁剪/补 0）；显式 `movej` 接管。回零与笛卡尔运动结束后，目标框回填最终实测位（关节页自己下发的 `movej` 不会覆盖刚输入的目标） |
 | | **笛卡尔** | 读 TCP / `ik` 求解 / `move_p` / `movel` 直线 / 基座或工具系点动（按住连续、松手停止）/ 受控停止 / 一键就绪姿态（与关节页同一条关节空间 `movej` 路径） |
 | | **零重力** | 拖动示教（保活由 SDK 后台线程维持，本工具不发心跳帧） |
+| | **标零** | 电机编码器零点标定（`CMD_MOTOR_ZERO 0x0C`）：7 轴可选（默认全选）、须先失能、软限位预检 + 二次确认 + q 快照；**不可逆**，ACK 后建议断电重启回读 q≈0 验证 Flash |
 | | **夹爪** | LiteGrip（仅 Linux）：连接 / 使能 / 张开 / 闭合 / 抓取 / 零力矩停止 / 遥测 / 标定 / 写零 |
 | 参数 | **参数表** | 关节级参数与 0x26/0x27/0x28 前馈族：读回 / 编辑下发 / ff_mask / 批量导入导出 / 固化 Flash / 恢复出厂 |
 | | **调参指南** | 公式与符号映射、读前须知、"症状→建议参数"速查、可展开逐参数详解 |
@@ -100,6 +101,7 @@ SDK 侧是否还在；`tests/test_pages_sdk.py` 会盯住 UI 是否真的接到�
 | `get_state().fault_detail_available` / `get_fault_detail()` | 故障页（bit11 为真时按需查一次 `0x51`；旧固件显示"原因不可知"） |
 | `describe` / `describe_fault` / `describe_exc` | 故障页 / 日志：错误码 → 标题 + 原因 + 处置；未登记码不空白 |
 | `zero_g` / `zero_g_start` / `zero_g_stop` / `zero_g_active` / `zero_g_error` | 零重力页（按钮跟**实际**状态走，保活中断会显示原因） |
+| `motor_zero(axes=None)` | 标零页（7 轴可选；须先失能；不可逆；固件延迟 ACK 约 2.2 s） |
 | `set_ff_mask` / `get_ff_mask` / `ff_preset` | 参数表页 ff_mask 复选框组 |
 | `set_ff_vec` / `get_ff_vec` | 参数表页逐关节向量（1.12.3：1..11、15、16；12..14 已删） |
 | `set_ff_scalar` / `get_ff_scalar` | 参数表页全局标量（1.12.3：1..8、11、17、18；10 与 12..16 已删） |
@@ -131,6 +133,7 @@ SDK 侧是否还在；`tests/test_pages_sdk.py` 会盯住 UI 是否真的接到�
    **闸门在 `MainWindow._motion_denied()` 收口，不是各页按钮的 `setEnabled`** ——
    按钮灰态只是 UX，任何能到达处理函数的路径（代码 emit / 某页漏禁一个控件 / 快捷键）
    都必须在这里被挡住。
+   ⚠ **标零页不在运动解锁组**：标零不动臂，它自己的门禁是「须先失能 + 0 在每轴软限位内 + 二次确认」。
 2. **Δq 确认框**：`movej` / `move_js` / `move_mit` / `move_mit_all` 的目标与当前差
    超过 `confirm_threshold`（默认 0.5 rad）时逐关节列出后确认；`move_p` 另有位姿幅度
    确认（位置 0.05 m / 姿态 0.30 rad）。

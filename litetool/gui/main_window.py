@@ -43,6 +43,7 @@ from litetool.gui.pages.installation_page import InstallationPage
 from litetool.gui.pages.joint_page import READY_POSE, JointPage
 from litetool.gui.pages.log_page import LogPage
 from litetool.gui.pages.machine_page import MachinePage
+from litetool.gui.pages.zero_page import MotorZeroPage
 from litetool.gui.pages.overview_page import OverviewPage
 from litetool.gui.pages.params_page import ParamsPage
 from litetool.gui.pages.scene_page import ScenePage
@@ -227,6 +228,9 @@ class MainWindow(QMainWindow):
         self._add_page("cart", "笛卡尔", "get_tcp / ik / move_p",
                        CartPage())
         self._add_page("zerog", "零重力", "拖动示教（保活由 SDK 维持）", ZeroGPage())
+        self._add_page("zero", "标零",
+                       "电机编码器零点标定（7 轴可选；须先失能，不可逆）",
+                       MotorZeroPage())
         # Windows 包不装 litegrip：导航项直接把限制写在名字上，别让用户点进去
         # 才发现连接按钮是灰的（issue #44）。
         gripper_page = GripperPage(self._settings)
@@ -302,7 +306,7 @@ class MainWindow(QMainWindow):
         return self.stack.currentWidget().widget()
 
     _GROUPS = {"监视": ("overview", "scene", "capture", "log"),
-               "操作": ("machine", "fault", "joint", "cart", "zerog", "gripper"),
+               "操作": ("machine", "fault", "joint", "cart", "zerog", "zero", "gripper"),
                # ⚠ 新页 key 必须登记在这里: `_group_for` 用的是无默认值的 next(),
                # 漏登记会在 __init__ 期间抛 StopIteration -> 崩启动。
                "参数": ("params", "install", "activation", "firmware", "guide",
@@ -347,6 +351,9 @@ class MainWindow(QMainWindow):
         c.jog_step.connect(self._on_jog_step)
         c.stop_req.connect(self._on_stop_jog)
         z.zg.connect(self._on_zero_g)
+        self.pages["zero"].set_log(
+            lambda m: self._log(m, category="motor_zero"))
+        self.pages["zero"].set_submit(self._submit)
         self.pages["diag"].bench_req.connect(self._on_bench)
         self.pages["params"].set_log(
             lambda m: self._log(m, category="parameter"))
@@ -849,6 +856,8 @@ class MainWindow(QMainWindow):
         self.pages["install"].update_from(st)
         self.pages["activation"].update_from(st)
         self.pages["activation"].set_firmware(self.worker.firmware)
+        self.pages["zero"].update_from(st)
+        self.pages["zero"].set_firmware(self.worker.firmware)
         self.pages["cart"].set_seed_q(st.q if st is not None else None)
         self.pages["joint"].fill_from(st)
         self._maybe_sync_speed(st)
@@ -916,7 +925,7 @@ class MainWindow(QMainWindow):
 
     def _apply_busy(self):
         busy = self.worker.busy
-        for key in ("machine", "joint", "cart", "zerog", "capture", "diag"):
+        for key in ("machine", "joint", "cart", "zerog", "zero", "capture", "diag"):
             page = self.pages[key]
             if hasattr(page, "set_busy"):
                 page.set_busy(busy)

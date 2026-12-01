@@ -54,6 +54,7 @@ three navigation groups on the left + a collapsible log at the bottom.
 | | **Joints** | `move_j` / `move_js` / single-joint `move_mit` / whole-arm `move_mit_all`; live measured angles and [Fill from current angles]; one-click ready pose `[0, 0.5, 0, -1, 0, 0.6, 0]` (trimmed/padded to the axis count); explicit `movej` takeover. Target boxes are re-synced to the final measured position after home and Cartesian moves (a joint-page `movej` leaves a freshly typed target untouched) |
 | | **Cartesian** | Read TCP / `ik` solve / `move_p` / `movel` (straight line) / base- or tool-frame jog (hold to run, release to stop) / controlled stop / one-click ready pose (the same joint-space `movej` path as the joint page) |
 | | **Zero-G** | Hand-guiding (keep-alive is maintained by the SDK background thread; this tool sends no heartbeat frames) |
+| | **Zeroing** | Motor encoder zero calibration (`CMD_MOTOR_ZERO 0x0C`): any of 7 axes (all by default), requires disabled, soft-limit pre-check + second confirmation + q snapshot; **irreversible**; after ACK, power-cycle and read back q≈0 to verify flash |
 | | **Gripper** | LiteGrip (Linux only): connect / enable / open / close / grasp / zero-torque stop / telemetry / calibration / write zero |
 | Tuning | **Parameters** | Joint parameters and the 0x26/0x27/0x28 feed-forward family: read back / edit and send / ff_mask / batch import-export / persist to flash / factory reset |
 | | **Tuning guide** | Formulas and symbol mapping, read-before-you-start notes, symptom→parameter quick table, expandable per-parameter details |
@@ -111,6 +112,7 @@ whether the UI is actually wired to it).
 | `get_state().fault_detail_available` / `get_fault_detail()` | Faults page (query `0x51` once when bit11 is set; older firmware shows "reason unavailable") |
 | `describe` / `describe_fault` / `describe_exc` | Faults page / log: error code → title + cause + action; unregistered codes are never blank |
 | `zero_g` / `zero_g_start` / `zero_g_stop` / `zero_g_active` / `zero_g_error` | Zero-G page (buttons follow the **actual** state; a broken keep-alive shows its reason) |
+| `motor_zero(axes=None)` | Zeroing page (any of 7 axes; requires disabled; irreversible; firmware ACKs after ~2.2 s) |
 | `set_ff_mask` / `get_ff_mask` / `ff_preset` | Parameters page ff_mask checkbox group |
 | `set_ff_vec` / `get_ff_vec` | Parameters page per-joint vectors (1.12.3: 1..11, 15, 16; 12..14 removed) |
 | `set_ff_scalar` / `get_ff_scalar` | Parameters page global scalars (1.12.3: 1..8, 11, 17, 18; 10 and 12..16 removed) |
@@ -145,6 +147,8 @@ The tool covers only the operator-intent layer the firmware cannot enforce:
    **The gate is enforced in `MainWindow._motion_denied()`, not in each page's `setEnabled`** —
    greyed-out buttons are only UX; every path that can reach a handler (a programmatic emit,
    a page that forgot to disable one widget, a shortcut) must be blocked here.
+   The **Zeroing** page is **not** in the motion-unlock group: it does not move the arm; its own
+   gate is disabled + 0 within each axis's soft limits + second confirmation.
 2. **Δq confirmation.** For `movej` / `move_js` / `move_mit` / `move_mit_all`, when the target
    differs from the current position by more than `confirm_threshold` (default 0.5 rad), every
    joint delta is listed and confirmed. `move_p` additionally confirms pose magnitude

@@ -2880,4 +2880,5 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '[ERR] 提交标零任务失败: {err}': '[ERR] Failed to submit the zeroing task: {err}',
  '经 SDK 读回各轴 q_min/q_max；标零前必须知道 0 是否在限位内。': 'Read q_min/q_max of each axis via the SDK; zeroing must know whether 0 lies within the limits.',
  '标零 = 把电机当前位姿设为 0；各轴可任选，默认全选。': 'Zeroing = set the motor current pose as 0; each axis can be selected, all by default.',
+ '[WARN] 标零 ACK 但 q 未归零: {axes}；请刷新状态或断电重启复核': '[WARN] Zeroing ACKed but q did not return to zero: {axes}; refresh state or power-cycle to re-check',
 }

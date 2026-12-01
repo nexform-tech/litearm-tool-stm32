@@ -41,6 +41,7 @@ class MotorZeroPage(QWidget):
         self._q_labels: List[QLabel] = []
         self._n = -1                  # 当前机型关节数（1J 台架 / 7J 整臂）
         self._last_gate = None        # 门禁签名：100Hz update_from 不重刷 banner/样式
+        self._pending_axes = None     # 在途标零的轴（执行后回读 q 用）
         self._build()
 
     # ------------------------------------------------------------------ UI
@@ -204,6 +205,8 @@ class MotorZeroPage(QWidget):
         can_submit = bool(self._submit is not None and self._online
                           and not self._busy and not self._local_busy)
         self.btn_refresh.setEnabled(can_submit)
+        for i, cb in enumerate(self._boxes):
+            cb.setEnabled(i < self._n and not self._local_busy)
 
         ready = False
         if not self._online:
@@ -350,6 +353,7 @@ class MotorZeroPage(QWidget):
         if snap is not None:
             self._log(i18n.tr("[INFO] 标零快照: {path}", path=snap))
 
+        self._pending_axes = list(axes)
         self._local_busy = True
         self._refresh()
 
@@ -367,10 +371,19 @@ class MotorZeroPage(QWidget):
 
     def _on_zero_done(self, res):
         self._local_busy = False
+        axes = list(self._pending_axes or [])
+        self._pending_axes = None
         if res.ok:
             st = res.value
             if st is not None:
                 self.update_from(st)
+                q = list(getattr(st, "q", []) or [])
+                bad = [i + 1 for i in axes
+                       if i < len(q) and abs(float(q[i])) > 0.05]
+                if bad:
+                    self._log(i18n.tr(
+                        "[WARN] 标零 ACK 但 q 未归零: {axes}；请刷新状态或断电重启复核",
+                        axes=", ".join(f"J{i}" for i in bad)))
             self._log(i18n.tr("[OK] 标零完成（ACK）；请断电重启后回读 q≈0 验证 Flash"))
         else:
             code = getattr(res.error, "code", None)

@@ -154,3 +154,12 @@ def test_snapshot_names_are_unique(tmp_path):
     a = page._snapshot([0], [0.1])
     b = page._snapshot([0], [0.1])
     assert a is not None and b is not None and a != b
+
+
+def test_q_warning_after_zero(tmp_path):
+    page, fake, app = _page(tmp_path)
+    logs = []
+    page.set_log(logs.append)
+    page._refresh_limits()
+    page._execute()
+    assert any("q 未归零" in m for m in logs), logs

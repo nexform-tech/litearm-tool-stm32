@@ -39,6 +39,8 @@ class MotorZeroPage(QWidget):
         self._snapshot_dir = Path.home() / "litearm-zero-snapshots"
         self._boxes: List[QCheckBox] = []
         self._q_labels: List[QLabel] = []
+        self._n = -1                  # 当前机型关节数（1J 台架 / 7J 整臂）
+        self._last_gate = None        # 门禁签名：100Hz update_from 不重刷 banner/样式
         self._build()
 
     # ------------------------------------------------------------------ UI
@@ -48,13 +50,13 @@ class MotorZeroPage(QWidget):
 
         self.btn_refresh = TrButton("刷新关节限位")
         tr_tooltip(self.btn_refresh,
-                   "经 SDK 读回 7 轴 q_min/q_max；标零前必须知道 0 是否在限位内。")
+                   "经 SDK 读回各轴 q_min/q_max；标零前必须知道 0 是否在限位内。")
         self.btn_refresh.clicked.connect(self._refresh_limits)
 
         self.btn_zero = TrButton("标零并写入电机 Flash")
         self.btn_zero.setMinimumHeight(40)
         tr_tooltip(self.btn_zero,
-                   "把所选电机**当前位姿**设为编码器零点并写入电机 Flash。\n"
+                   "把所选电机当前位姿设为编码器零点并写入电机 Flash。\n"
                    "不可逆；须先失能；臂必须已在机械零位并固定。")
         self.btn_zero.clicked.connect(self._execute)
 
@@ -95,7 +97,7 @@ class MotorZeroPage(QWidget):
             self.lbl_fw,
             hint("⚠ 不可逆：电机 Flash 里的旧零点被覆盖，唯一回退是机械零位重新标定。"),
             hint("⚠ 须先失能（失能会掉力）；请先托住/垫好臂，并确认臂在机械零位。"),
-            note("标零 = 把电机**当前位姿**设为 0；7 轴可任选，默认全选。"),
+            note("标零 = 把电机当前位姿设为 0；各轴可任选，默认全选。"),
             note("标零后 q 语义整体平移：URDF/软限位/重力/IK 都以新零点为准。"),
             note("固件延迟 ACK 约 2.0~2.5s；报错/超时后不要自动重试。"),
         )
@@ -121,27 +123,54 @@ class MotorZeroPage(QWidget):
         self._online = bool(onl)
         if not onl:
             self._limits = None
+            self._local_busy = False     # 断线时在途回调可能不再到达 -> 清忙态
+        self._last_gate = None
         self._refresh()
 
     def set_busy(self, busy: bool):
         self._busy = bool(busy)
         self._refresh()
 
-    def set_firmware(self, fw: str):
-        self._firmware = fw or ""
-        self.lbl_fw.setText(i18n.tr("固件: {fw}", fw=self._firmware or "—"))
+    def set_firmware(self, fw: str, *, force: bool = False):
+        fw = fw or ""
+        if not force and fw == self._firmware:
+            return
+        self._firmware = fw
+        self.lbl_fw.setText(i18n.tr("固件: {fw}", fw=fw or "—"))
+
+    def set_joints(self, n: int):
+        """按当前机型启用 J1..Jn；1J 台架下 J2..J7 禁用且取消勾选。"""
+        n = int(n)
+        if n == self._n:
+            return
+        self._n = n
+        for i, cb in enumerate(self._boxes):
+            ok = i < n
+            cb.setEnabled(ok)
+            if not ok:
+                cb.setChecked(False)
+        for i, lb in enumerate(self._q_labels):
+            if i >= n:
+                lb.setText("—")
+        self._last_gate = None
+        self._refresh()
 
     def update_from(self, st):
         self._st = st
-        if st is not None and getattr(st, "q", None) is not None:
-            for i, lb in enumerate(self._q_labels):
-                if i < len(st.q):
-                    lb.setText(f"{float(st.q[i]):+.3f}")
+        if st is not None:
+            if getattr(st, "n", 0) != self._n:
+                self.set_joints(st.n)
+            q = getattr(st, "q", None)
+            if q is not None:
+                for i, lb in enumerate(self._q_labels):
+                    if i < len(q):
+                        lb.setText(f"{float(q[i]):+.3f}")
         self._refresh()
         return
 
     def retranslate(self):
-        self.set_firmware(self._firmware)
+        self.set_firmware(self._firmware, force=True)
+        self._last_gate = None
         self._refresh()
 
     # ------------------------------------------------------------- 门禁
@@ -176,43 +205,56 @@ class MotorZeroPage(QWidget):
                           and not self._busy and not self._local_busy)
         self.btn_refresh.setEnabled(can_submit)
 
+        ready = False
         if not self._online:
-            self.banner.set_locked(True, i18n.tr("未连接 — 连接后才可操作"))
-            self.btn_zero.setEnabled(False)
-            self.status.setText("")
-            return
-        if self._enabled():
-            self.banner.set_locked(True, i18n.tr("须先失能 — 失能会掉力，请先托住/垫好臂"))
-            self.btn_zero.setEnabled(False)
-            self.status.setText(i18n.tr("当前已使能。请先在整机页 disable；本页不代劳失能。"))
-            return
-        if self._faulted():
-            self.banner.set_locked(True, i18n.tr("FAULT / 急停锁存中 — 先 [清故障] 或 [复位]"))
-            self.btn_zero.setEnabled(False)
-            self.status.setText(i18n.tr("故障锁存期间拒绝标零。"))
-            return
-        if not axes:
-            self.banner.set_locked(True, i18n.tr("至少选择一个轴"))
-            self.btn_zero.setEnabled(False)
-            self.status.setText("")
-            return
-        if self._limits is None:
-            self.banner.set_locked(True, i18n.tr("限位未知 — 先 [刷新关节限位]"))
-            self.btn_zero.setEnabled(False)
-            self.status.setText(i18n.tr(
-                "未读回 q_min/q_max，无法预检「0 是否在限位内」。"))
-            return
-        problem = self._limit_problem(axes)
-        if problem:
-            self.banner.set_locked(True, problem)
-            self.btn_zero.setEnabled(False)
-            self.status.setText(problem)
-            return
-        self.banner.set_ok(i18n.tr(
-            "就绪 — 已选 {axes}；标零会覆盖电机 Flash", axes=self._axes_text(axes)))
-        self.btn_zero.setEnabled(can_submit)
-        self.status.setText(i18n.tr("已选 {axes}；0 在每个所选轴的限位内。",
-                                    axes=self._axes_text(axes)))
+            key = ("offline",)
+            locked, text = True, i18n.tr("未连接 — 连接后才可操作")
+            status = ""
+        elif self._st is None:
+            key = ("wait",)
+            locked, text = True, i18n.tr("等待状态帧 — 收到臂状态后才可标零")
+            status = i18n.tr("尚未收到状态帧，无法确认使能/故障/当前 q。")
+        elif self._enabled():
+            key = ("enabled",)
+            locked, text = True, i18n.tr("须先失能 — 失能会掉力，请先托住/垫好臂")
+            status = i18n.tr("当前已使能。请先在整机页 disable；本页不代劳失能。")
+        elif self._faulted():
+            key = ("fault",)
+            locked, text = True, i18n.tr("FAULT / 急停锁存中 — 先 [清故障] 或 [复位]")
+            status = i18n.tr("故障锁存期间拒绝标零。")
+        elif not axes:
+            key = ("noaxes",)
+            locked, text = True, i18n.tr("至少选择一个轴")
+            status = ""
+        elif self._limits is None:
+            key = ("nolimits",)
+            locked, text = True, i18n.tr("限位未知 — 先 [刷新关节限位]")
+            status = i18n.tr("未读回 q_min/q_max，无法预检「0 是否在限位内」。")
+        else:
+            problem = self._limit_problem(axes)
+            if problem:
+                key = ("problem", problem)
+                locked, text = True, problem
+                status = problem
+            else:
+                key = ("ready", tuple(axes))
+                locked, text = False, i18n.tr(
+                    "就绪 — 已选 {axes}；标零会覆盖电机 Flash",
+                    axes=self._axes_text(axes))
+                status = i18n.tr("已选 {axes}；0 在每个所选轴的限位内。",
+                                 axes=self._axes_text(axes))
+                ready = can_submit
+
+        self.btn_zero.setEnabled(ready)
+        # 100Hz update_from 会每拍调用本函数；只有门禁签名变化才重刷横幅/样式，
+        # 否则 Banner 每 3.3ms 重设 stylesheet 会造成无谓重绘/闪烁。
+        if key != self._last_gate:
+            self._last_gate = key
+            if locked:
+                self.banner.set_locked(True, text)
+            else:
+                self.banner.set_ok(text)
+            self.status.setText(status)
 
     @staticmethod
     def _axes_text(axes: List[int]) -> str:
@@ -229,7 +271,12 @@ class MotorZeroPage(QWidget):
             n = arm.n
             return [arm.params.get_joint_param(i).value for i in range(n)]
 
-        self._submit(i18n.tr("读取关节限位"), work, self._on_limits)
+        try:
+            self._submit(i18n.tr("读取关节限位"), work, self._on_limits)
+        except Exception as exc:                       # noqa: BLE001
+            self._local_busy = False
+            self._log(i18n.tr("[ERR] 提交读取限位任务失败: {err}", err=exc))
+            self._refresh()
 
     def _on_limits(self, res):
         self._local_busy = False
@@ -254,7 +301,7 @@ class MotorZeroPage(QWidget):
         reply = QMessageBox.warning(
             self, i18n.tr("确认标零"),
             i18n.tr(
-                "将把以下轴的**当前位姿**设为编码器零点，并写入电机 Flash：\n"
+                "将把以下轴的当前位姿设为编码器零点，并写入电机 Flash：\n"
                 "{axes}\n\nq 快照: {qs}\n\n"
                 "① 不可逆：旧零点被覆盖\n"
                 "② 臂必须处于机械零位并固定\n"
@@ -266,7 +313,9 @@ class MotorZeroPage(QWidget):
     def _snapshot(self, axes: List[int], q_before: List[float]) -> Optional[Path]:
         try:
             self._snapshot_dir.mkdir(parents=True, exist_ok=True)
-            path = self._snapshot_dir / time.strftime("motor_zero_%Y%m%d_%H%M%S.json")
+            stamp = time.strftime("%Y%m%d_%H%M%S")
+            ns = time.time_ns() % 1_000_000_000
+            path = self._snapshot_dir / f"motor_zero_{stamp}_{ns:09d}.json"
             mask = 0
             for i in axes:
                 mask |= 1 << i
@@ -308,8 +357,13 @@ class MotorZeroPage(QWidget):
             arm.motor_zero(axes, timeout=5.0)
             return arm.get_state(refresh=True).value
 
-        self._submit(i18n.tr("标零 {axes}", axes=self._axes_text(axes)),
-                     work, self._on_zero_done)
+        try:
+            self._submit(i18n.tr("标零 {axes}", axes=self._axes_text(axes)),
+                         work, self._on_zero_done)
+        except Exception as exc:                       # noqa: BLE001
+            self._local_busy = False
+            self._log(i18n.tr("[ERR] 提交标零任务失败: {err}", err=exc))
+            self._refresh()
 
     def _on_zero_done(self, res):
         self._local_busy = False

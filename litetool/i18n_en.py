@@ -2871,4 +2871,13 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '标零被安全事件中止；可能有轴已临时改零但未存 Flash。\n请重新执行，或断电恢复。': 'Zeroing was aborted by a safety event; some axes may have a temporary zero not saved to Flash.\nRe-run, or power-cycle to restore.',
  '零点越限': 'Zero outside limits',
  '零点不在所选轴的软限位内；请先调整限位或机械零位。': 'Zero is outside the selected axes’ soft limits; adjust the limits or the mechanical zero first.',
+ '把所选电机当前位姿设为编码器零点并写入电机 Flash。\n不可逆；须先失能；臂必须已在机械零位并固定。': 'Set the current pose of the selected motors as the encoder zero and write motor Flash.\nIrreversible; must be disabled; the arm must be at its mechanical zero and fixed.',
+ '标零 = 把电机当前位姿设为 0；7 轴可任选，默认全选。': 'Zeroing = set the motor current pose as 0; any of the 7 axes can be selected, all by default.',
+ '将把以下轴的当前位姿设为编码器零点，并写入电机 Flash：\n{axes}\n\nq 快照: {qs}\n\n① 不可逆：旧零点被覆盖\n② 臂必须处于机械零位并固定\n③ 标零后 q 语义整体平移\n\n确认继续？': 'The current pose of the following axes will be set as the encoder zero and written to motor Flash:\n{axes}\n\nq snapshot: {qs}\n\n① Irreversible: the old zero is overwritten\n② The arm must be at its mechanical zero and fixed\n③ After zeroing, q semantics shift\n\nContinue?',
+ '尚未收到状态帧，无法确认使能/故障/当前 q。': 'No state frame yet; cannot confirm enabled/fault/current q.',
+ '等待状态帧 — 收到臂状态后才可标零': 'Waiting for a state frame — zeroing is available once the arm state arrives',
+ '[ERR] 提交读取限位任务失败: {err}': '[ERR] Failed to submit the read-limits task: {err}',
+ '[ERR] 提交标零任务失败: {err}': '[ERR] Failed to submit the zeroing task: {err}',
+ '经 SDK 读回各轴 q_min/q_max；标零前必须知道 0 是否在限位内。': 'Read q_min/q_max of each axis via the SDK; zeroing must know whether 0 lies within the limits.',
+ '标零 = 把电机当前位姿设为 0；各轴可任选，默认全选。': 'Zeroing = set the motor current pose as 0; each axis can be selected, all by default.',
 }

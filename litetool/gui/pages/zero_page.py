@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import time
+import uuid
 from pathlib import Path
 from typing import List, Optional
 
@@ -317,8 +318,9 @@ class MotorZeroPage(QWidget):
         try:
             self._snapshot_dir.mkdir(parents=True, exist_ok=True)
             stamp = time.strftime("%Y%m%d_%H%M%S")
-            ns = time.time_ns() % 1_000_000_000
-            path = self._snapshot_dir / f"motor_zero_{stamp}_{ns:09d}.json"
+            # Windows 的 time_ns() 分辨率粗，两次调用可能相同 ⇒ 用 uuid 保证唯一
+            path = self._snapshot_dir / (
+                f"motor_zero_{stamp}_{uuid.uuid4().hex[:8]}.json")
             mask = 0
             for i in axes:
                 mask |= 1 << i

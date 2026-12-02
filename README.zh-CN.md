@@ -50,6 +50,7 @@ GUI 主线程 ──submit(fn)──▶ 任务队列 ──▶ SdkWorker 线程 
 | | **零重力** | 拖动示教（保活由 SDK 后台线程维持，本工具不发心跳帧） |
 | | **夹爪** | LiteGrip（仅 Linux）：连接 / 使能 / 张开 / 闭合 / 抓取 / 零力矩停止 / 遥测 / 标定 / 写零 |
 | 参数 | **参数表** | 关节级参数与 0x26/0x27/0x28 前馈族：读回 / 编辑下发 / ff_mask / 批量导入导出 / 固化 Flash / 恢复出厂 |
+| | **运动限制** | 逐关节 `speed_limit/vel_max/acc_max/jerk`（0x0D/0x0E，RAM-only；重启回固件默认） |
 | | **调参指南** | 公式与符号映射、读前须知、"症状→建议参数"速查、可展开逐参数详解 |
 | | **诊断** | `KIN_BENCH` 自检、启动复位原因、链路计数（CRC / 队满 / CAN 失败 / 控制拍超预算）、错误码文案、诊断包 |
 | | **授权** | 读设备授权记录（UID / 状态 / 客户号 / 签发日）；未激活设备可在线提交注册信息激活（`0x2F` / `0x3F`） |
@@ -108,6 +109,7 @@ SDK 侧是否还在；`tests/test_pages_sdk.py` 会盯住 UI 是否真的接到�
 | `save_params` | 参数表页 [固化到 Flash]（二次确认，须先失能） |
 | `params.get_joint_param` / `all_joint_params` | 参数表页 [刷新当前] |
 | `params.set_joint_param` / `set_joint_limits` | 参数表页逐关节下发（限位写成组整发） |
+| `params.set_joint_motion` / `get_joint_motion` | 运动限制页逐关节 speed/vel/acc/jerk（0x0D/0x0E，RAM-only） |
 | `params.reset_factory` | 参数表页 [恢复出厂] |
 | `license` / `activate` | 授权页（读 UID/状态；未激活时在线提交注册信息并回读确认） |
 | `enter_dfu` | 固件升级页（失能 → 进 ROM bootloader；DfuSe 引擎在 `litetool/dfu/`，不在 SDK 里） |

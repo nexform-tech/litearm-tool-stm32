@@ -255,3 +255,14 @@ def test_firmware_defaults_presets_loadable():
     assert C.normalize_snapshot(s1)["global"]["ff_mask"] == 447
     assert C.normalize_snapshot(s2)["global"]["ff_mask"] == 0x11
     assert C.normalize_snapshot(s2)["global"]["friction_model"] == 1
+
+
+def test_tau_max_per_joint_hard_cap():
+    """[2026-12-01] tau_max 的页面上限 = min(目录 120, 该关节型号峰值)。"""
+    tau = C.JOINT_BY_KEY["tau_max"]
+    assert C.check_joint(tau, 97.0, joint_idx=0) is None
+    assert C.check_joint(tau, 98.0, joint_idx=0) is not None
+    assert C.check_joint(tau, 40.0, joint_idx=2) is None
+    assert C.check_joint(tau, 41.0, joint_idx=2) is not None
+    assert C.check_joint(tau, 12.5, joint_idx=6) is None
+    assert C.check_joint(tau, 13.0, joint_idx=6) is not None

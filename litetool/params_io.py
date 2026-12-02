@@ -60,6 +60,17 @@ def set_joint_param(arm, idx: int, kp: float, kd: float, tau_max: float) -> Resu
     return _call(lambda: arm.params.set_joint_param(idx, kp, kd, tau_max))
 
 
+def set_joint_motion(arm, idx: int, speed_limit: float, vel_max: float,
+                     acc_max: float, jerk: float) -> Result:
+    """0x0D 逐关节运动限制 (**RAM-only**; 重启回固件默认)。
+
+    固件校验: speed<=vel<=limits.dq_max, acc<=1000, jerk<=10000; 任一非法回
+    ERR{0x0D,0x02} 且一个字段都不改 (原子)。
+    """
+    return _call(lambda: arm.params.set_joint_motion(
+        idx, speed_limit, vel_max, acc_max, jerk))
+
+
 def set_joint_limits(arm, idx: int, q_min: float, q_max: float) -> Result:
     return _call(lambda: arm.params.set_joint_limits(idx, q_min, q_max))
 

@@ -209,6 +209,12 @@ def _fmt(v: float) -> str:
     return repr(v)
 
 
+#: [2026-12-01] 逐关节 tau_max 的硬上限 = min(固件 limits.tau_max, 型号峰值)。
+#:   J1/J2 DM-J6248P-2EC 峰值 97 (协议 TMAX 120 只是量化量程);
+#:   J3/J4 DM-J4340P-2EC 峰值 40; J5~J7 DM-J4310P-2EC 峰值 12.5。
+#: 固件 `params_set_joint_ctrl` 同口径拒绝 (ERR{0x22,0x02})。
+TAU_HARD_MAX = (97.0, 97.0, 40.0, 40.0, 12.5, 12.5, 12.5)
+
 JOINT_PARAMS: list[JointParam] = [
     # key              label(中文)           unit        lo     hi      dec  kind      item
     JointParam("kp",           "kp 刚度",          "Nm/rad",  0.0,   500.0,  1, "ctrl"),
@@ -260,7 +266,8 @@ _JP_META = {
                 "该轴输出力矩 ±上限。常贴 ±tau_max=饱和: 降速度包络/减负载, 别加 kp "
                 "(见症状表 'τ 恒贴 ±tau_max')",
                 "含义: 该轴命令力矩的绝对钳幅, 公式最终 τ=clamp(τ,±tau_max)。"
-                "单位 Nm, 范围 [0.1,120], 电机型号有硬件上限 (6248→120, 4340→28, 4310→10)。"
+                "单位 Nm。1.12.4 起硬上限 = min(该关节 TMAX, 型号峰值): "
+                "J1/J2 97、J3/J4 40、J5~J7 12.5; 超过时固件回 ERR{0x22,0x02}。"
                 "若 τ 常贴 ±tau_max 说明在饱和: 先降速度包络或减负载, 加 kp 只会更冲。"
                 "常见误用: 为压饱和而调大 tau_max 超过电机硬件扭矩。"),
     "q_min": ("软限位下界 (rad)",
@@ -519,9 +526,16 @@ def clamp_value(lo: float, hi: float, v: float) -> float:
 
 
 def check_joint(jp: JointParam, v, joint_idx: int = 0) -> str | None:
-    """校验一个逐关节单元格值。q_min/q_max 的 q_min<q_max 关系在关节级另行校验。"""
+    """校验一个逐关节单元格值。q_min/q_max 的 q_min<q_max 关系在关节级另行校验。
+
+    `tau_max` 的实际上限 = min(目录全局上限, 该关节型号峰值) —— 与固件
+    `params_set_joint_ctrl` 同口径; 超过时固件回 ERR{0x22,0x02}。
+    """
     label = f"J{joint_idx + 1}.{jp.key}"
-    err = check_value(jp.lo, jp.hi, v, label=label)
+    hi = jp.hi
+    if jp.key == "tau_max" and 0 <= joint_idx < len(TAU_HARD_MAX):
+        hi = min(hi, TAU_HARD_MAX[joint_idx])
+    err = check_value(jp.lo, hi, v, label=label)
     if err:
         return err
     if jp.kind == "vec" and jp.item in (9, 10, 11):

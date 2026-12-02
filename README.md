@@ -56,6 +56,7 @@ three navigation groups on the left + a collapsible log at the bottom.
 | | **Zero-G** | Hand-guiding (keep-alive is maintained by the SDK background thread; this tool sends no heartbeat frames) |
 | | **Gripper** | LiteGrip (Linux only): connect / enable / open / close / grasp / zero-torque stop / telemetry / calibration / write zero |
 | Tuning | **Parameters** | Joint parameters and the 0x26/0x27/0x28 feed-forward family: read back / edit and send / ff_mask / batch import-export / persist to flash / factory reset |
+| | **Motion limits** | Per-joint `speed_limit / vel_max / acc_max / jerk` (`0x0D/0x0E`, RAM-only; reboot restores firmware defaults) |
 | | **Tuning guide** | Formulas and symbol mapping, read-before-you-start notes, symptom→parameter quick table, expandable per-parameter details |
 | | **Diagnostics** | `KIN_BENCH` self-test, reset reason, link counters (CRC / queue full / CAN failures / control-tick overruns), error-code text, diagnostics bundle |
 | | **Activation** | Read the device license record (UID / state / customer id / issue date); online registration to activate an unactivated arm (`0x2F` / `0x3F`) |
@@ -119,6 +120,7 @@ whether the UI is actually wired to it).
 | `save_params` | Parameters page [Persist to flash] (confirmation; the arm must be disabled) |
 | `params.get_joint_param` / `all_joint_params` | Parameters page [Refresh current] |
 | `params.set_joint_param` / `set_joint_limits` | Parameters page per-joint send (limits are sent as a pair) |
+| `params.set_joint_motion` / `get_joint_motion` | Motion limits page per-joint speed/vel/acc/jerk (`0x0D/0x0E`, RAM-only) |
 | `params.reset_factory` | Parameters page [Factory reset] |
 | `license` / `activate` | Activation page (read UID/state; online registration with read-back when unactivated) |
 | `enter_dfu` | Firmware upgrade page (disarm → enter the ROM bootloader; the DfuSe engine lives in `litetool/dfu/`, not in the SDK) |

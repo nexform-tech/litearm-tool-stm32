@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import time
+import types
 from typing import Optional
 
 import litearm as pa
@@ -72,6 +73,10 @@ class _FakeParams:
         self.tau_max = [40.0] * 7
         self.q_min = [-3.0] * 7
         self.q_max = [3.0] * 7
+        self.speed_limit = [4.0] * 7
+        self.vel_max = [4.0] * 7
+        self.acc_max = [16.0] * 7
+        self.jerk = [320.0] * 7
 
     def _check_idx(self, idx):
         idx = int(idx)
@@ -97,6 +102,31 @@ class _FakeParams:
         self._record("set_joint_param", (idx, kp, kd, tau_max))
         self._arm._maybe_raise()
         self.kp[idx], self.kd[idx], self.tau_max[idx] = kp, kd, tau_max
+
+    def get_joint_motion(self, idx):
+        idx = self._check_idx(idx)
+        self._record("get_joint_motion", idx)
+        self._arm._maybe_raise()
+        # 不依赖 pa.JointMotion: CI 里安装的是 PyPI 上的旧 SDK (无该类型);
+        # 替身只需要同形状的 .value 属性, 用 SimpleNamespace 即可。
+        return _msg(types.SimpleNamespace(
+            idx=idx, speed_limit=self.speed_limit[idx], vel_max=self.vel_max[idx],
+            acc_max=self.acc_max[idx], jerk=self.jerk[idx]))
+
+    def set_joint_motion(self, idx, speed_limit, vel_max, acc_max, jerk):
+        """与固件 `params_set_joint_motion` 同口径: 有限且 >0, speed<=vel,
+        acc<=1000, jerk<=10000; 任一非法 -> ERR{0x0D,0x02} (原子)。"""
+        idx = self._check_idx(idx)
+        vals = (float(speed_limit), float(vel_max), float(acc_max), float(jerk))
+        sp, vm, am, jk = vals
+        finite = all(v == v and abs(v) <= 3.4028235e38 for v in vals)
+        if (not finite or sp <= 0.0 or vm <= 0.0 or am <= 0.0 or jk <= 0.0
+                or sp > vm or am > 1000.0 or jk > 10000.0):
+            raise pa.CommandRejectedError(
+                "joint motion 非法 (固件 ERR{0x0D,0x02})", cmd=0x0D, code=0x02)
+        self._record("set_joint_motion", (idx,) + vals)
+        self._arm._maybe_raise()
+        self.speed_limit[idx], self.vel_max[idx], self.acc_max[idx], self.jerk[idx] = vals
 
     def set_joint_limits(self, idx, q_min, q_max):
         idx = self._check_idx(idx)

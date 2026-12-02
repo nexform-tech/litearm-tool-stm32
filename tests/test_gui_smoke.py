@@ -16,7 +16,7 @@ from litetool import settings as settings_mod                 # noqa: E402
 from tests.fake_arm import make_state                         # noqa: E402
 
 PAGE_KEYS = ("overview", "scene", "capture", "log", "machine", "fault", "joint",
-             "cart", "zerog", "gripper", "params", "install", "activation",
+             "cart", "zerog", "zero", "gripper", "params", "install", "activation",
              "firmware", "guide", "diag", "settings")
 
 

@@ -405,6 +405,19 @@ class FakeArm:
         self._maybe_raise()
         return self.get_state(refresh=True).value
 
+    def motor_zero(self, axes=None, *, timeout=5.0):
+        """对应 SDK 2.5.0 的 `Arm.motor_zero()`（CMD 0x0C）。
+
+        ⚠ 与真 SDK 同款：**须先失能**；`enabled` 时抛 `ERR{0x0C,0x04}`。
+        替身不建模电机 Flash，也不改 q；调用记录足以验页面接线。
+        """
+        axes_l = None if axes is None else [int(a) for a in axes]
+        self.calls.append(("motor_zero", (axes_l, timeout)))
+        self._maybe_raise()
+        if self.enabled:
+            raise pa.CommandRejectedError("motor_zero 被拒", cmd=0x0C, code=0x04)
+        return None
+
     def move_js(self, q, dq=None, tau_ff=None):
         self.calls.append(("move_js", (list(q), dq, tau_ff)))
         self._maybe_raise()

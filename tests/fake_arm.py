@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import time
+import types
 from typing import Optional
 
 import litearm as pa
@@ -106,8 +107,11 @@ class _FakeParams:
         idx = self._check_idx(idx)
         self._record("get_joint_motion", idx)
         self._arm._maybe_raise()
-        return _msg(pa.JointMotion(idx, self.speed_limit[idx], self.vel_max[idx],
-                                   self.acc_max[idx], self.jerk[idx]))
+        # 不依赖 pa.JointMotion: CI 里安装的是 PyPI 上的旧 SDK (无该类型);
+        # 替身只需要同形状的 .value 属性, 用 SimpleNamespace 即可。
+        return _msg(types.SimpleNamespace(
+            idx=idx, speed_limit=self.speed_limit[idx], vel_max=self.vel_max[idx],
+            acc_max=self.acc_max[idx], jerk=self.jerk[idx]))
 
     def set_joint_motion(self, idx, speed_limit, vel_max, acc_max, jerk):
         """与固件 `params_set_joint_motion` 同口径: 有限且 >0, speed<=vel,

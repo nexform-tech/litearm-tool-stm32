@@ -25,7 +25,14 @@ def test_joint_catalog_order_and_kind():
         "kp", "kd", "tau_max", "q_min", "q_max",
         "friction", "ki", "i_max", "wall_stiff", "wall_damp", "wall_tau_max",
         "gravity_scale", "inertia_scale", "friction_v", "friction_fc0", "friction_fc1",
-        "kd_extra", "drag_gain"]
+        "kd_extra", "drag_gain",
+        # [1.14.3] 0x26 item17..31
+        "temp_warning_c", "temp_warning_cycles", "fb_stable_frames",
+        "pos_margin_rad", "pos_recover_band_rad", "overspeed_factor",
+        "pos_debounce_cycles", "overspeed_debounce_cycles",
+        "follow_debounce_cycles", "motor_err_debounce_cycles",
+        "hold_kp_scale", "hold_kd_scale", "zg_drag_kd",
+        "following_error", "jf_vel_max"]
     kinds = {p.kind for p in C.JOINT_PARAMS}
     assert kinds == {"ctrl", "limits", "vec"}
 
@@ -42,6 +49,17 @@ def test_joint_ranges_match_firmware_clamp():
         "friction_fc0": (0.0, 50.0), "friction_fc1": (-50.0, 0.0),
         "drag_gain": (0.0, 5.0),
         "kd_extra": (0.0, 50.0),
+        # [1.14.3] 0x26 item17..31
+        "temp_warning_c": (60.0, 120.0), "temp_warning_cycles": (2.0, 50.0),
+        "fb_stable_frames": (4.0, 50.0), "pos_margin_rad": (0.0, 0.2),
+        "pos_recover_band_rad": (0.05, 0.5), "overspeed_factor": (1.1, 2.0),
+        "pos_debounce_cycles": (3.0, 20.0),
+        "overspeed_debounce_cycles": (3.0, 20.0),
+        "follow_debounce_cycles": (2.0, 20.0),
+        "motor_err_debounce_cycles": (5.0, 50.0),
+        "hold_kp_scale": (0.2, 2.0), "hold_kd_scale": (0.2, 2.0),
+        "zg_drag_kd": (0.01, 1.0), "following_error": (0.05, 2.0),
+        "jf_vel_max": (0.1, 20.944),
     }
     assert {p.key: (p.lo, p.hi) for p in C.JOINT_PARAMS} == spec
 
@@ -53,13 +71,37 @@ def test_vec_item_numbers_match_write_protocol():
                    "wall_damp": 5, "wall_tau_max": 6, "gravity_scale": 7,
                    "inertia_scale": 8, "friction_v": 9, "friction_fc0": 10,
                    "friction_fc1": 11,
-                   "kd_extra": 15, "drag_gain": 16}
+                   "kd_extra": 15, "drag_gain": 16,
+                   "temp_warning_c": 17, "temp_warning_cycles": 18,
+                   "fb_stable_frames": 19, "pos_margin_rad": 20,
+                   "pos_recover_band_rad": 21, "overspeed_factor": 22,
+                   "pos_debounce_cycles": 23, "overspeed_debounce_cycles": 24,
+                   "follow_debounce_cycles": 25, "motor_err_debounce_cycles": 26,
+                   "hold_kp_scale": 27, "hold_kd_scale": 28,
+                   "zg_drag_kd": 29, "following_error": 30, "jf_vel_max": 31}
 
 
 def test_speed_hw_max_matches_firmware_1_14_3():
     """0x0D cap = 24V 空载最大转速, 逐关节; 不是 limits.dq_max (20/10/30)。"""
     assert C.SPEED_HW_MAX == (6.283, 6.283, 5.864, 5.864,
                               20.944, 20.944, 20.944)
+
+
+def test_1_14_3_new_items_validation():
+    """新 item 的逐关节上限/整数约束/离散值约束 (与固件同口径)。"""
+    # jf_vel_max: 逐关节上限
+    jf = C.JOINT_BY_KEY["jf_vel_max"]
+    assert C.check_joint(jf, 20.0, 0) is not None      # J1 cap 6.283
+    assert C.check_joint(jf, 6.283, 0) is None
+    assert C.check_joint(jf, 20.944, 4) is None        # J5 cap
+    # 拍数项必须是整数
+    cyc = C.JOINT_BY_KEY["temp_warning_cycles"]
+    assert C.check_joint(cyc, 2.5, 0) is not None
+    assert C.check_joint(cyc, 5.0, 0) is None
+    # status_rate_hz 只接受 100/300
+    assert C.check_value(100, 300, 150, choices=(100, 300)) is not None
+    assert C.check_value(100, 300, 100, choices=(100, 300)) is None
+    assert C.check_value(100, 300, 300, choices=(100, 300)) is None
 
 
 def test_global_ranges_match_firmware():
@@ -72,7 +114,10 @@ def test_global_ranges_match_firmware():
             "drag_db": (0.0, 0.5),
             "wall_fw_kd": (0.0, 5.0),
             # [段③ §6.2]
-            "hold_kp_gain": (0.0, 5.0)}
+            "hold_kp_gain": (0.0, 5.0),
+            # [1.14.3] 0x28 item32..34
+            "watchdog_timeout_s": (0.05, 2.0), "fb_stale_s": (0.08, 0.5),
+            "status_rate_hz": (100.0, 300.0)}
     for gp in C.GLOBAL_PARAMS:
         if gp.key == "friction_model":
             assert gp.model is True
@@ -199,9 +244,9 @@ def test_snapshot_flat_covers_all_leaves():
     s = _load_example()
     flat = C.snapshot_flat(s)
     assert flat["J1.kp"] == pytest.approx(_preset_j1_kp())
-    # [1.12.0] drag_gain 移到关节 (7×18); 全局叶 = 8 标量 + friction_model
-    #           + payload_com[3] + gravity[3] + ff_mask = 16
-    assert len(flat) == 7 * len(C.JOINT_PARAMS) + 16
+    # [1.14.3] 关节 33 项 ×7; 全局叶 = 11 标量 + friction_model +
+    #           payload_com[3] + gravity[3] + ff_mask = 19
+    assert len(flat) == 7 * len(C.JOINT_PARAMS) + 19
     assert "global.gravity[2]" in flat
     assert flat["global.ff_mask"] == 447
 

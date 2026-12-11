@@ -31,7 +31,27 @@ LABELS = {'kp': 'kp stiffness',
  'fric_v2_eps': 'v2 tanh smoothing bandwidth',
  'drag_db': 'Drag Coulomb deadband bandwidth',
  'wall_fw_kd': 'Firmware kd added in wall zone',
- 'hold_kp_gain': 'On-target stiffness multiplier'}
+ 'hold_kp_gain': 'On-target stiffness multiplier',
+ # [1.14.3] 0x26 item17..31
+ 'temp_warning_c': 'temp_warning_c temperature warning',
+ 'temp_warning_cycles': 'temp_warning_cycles temperature debounce',
+ 'fb_stable_frames': 'fb_stable_frames feedback settle frames',
+ 'pos_margin_rad': 'pos_margin_rad position envelope margin',
+ 'pos_recover_band_rad': 'pos_recover_band_rad unpowered recovery band',
+ 'overspeed_factor': 'overspeed_factor overspeed ratio',
+ 'pos_debounce_cycles': 'pos_debounce_cycles position debounce',
+ 'overspeed_debounce_cycles': 'overspeed_debounce_cycles overspeed debounce',
+ 'follow_debounce_cycles': 'follow_debounce_cycles tracking-error debounce',
+ 'motor_err_debounce_cycles': 'motor_err_debounce_cycles motor error debounce',
+ 'hold_kp_scale': 'hold_kp_scale fail-soft hold kp scale',
+ 'hold_kd_scale': 'hold_kd_scale fail-soft hold kd scale',
+ 'zg_drag_kd': 'zg_drag_kd zero-g drag kd',
+ 'following_error': 'following_error tracking-error limit',
+ 'jf_vel_max': 'jf_vel_max joint-follow speed cap',
+ # [1.14.3] 0x28 item32..34
+ 'watchdog_timeout_s': 'Command watchdog timeout',
+ 'fb_stale_s': 'Feedback stale timeout',
+ 'status_rate_hz': 'Status frame rate'}
 
 META = {'kp': ('MIT position stiffness (the P term of PD)',
         'Responsiveness/anti-sag knob: larger -> tighter and less sag; too large -> prone to '
@@ -282,7 +302,128 @@ META = {'kp': ('MIT position stiffness (the P term of PD)',
                   'is semantically completely different from another similarly named firmware '
                   'parameter (hold_kp_scale=0.6, the derating factor for watchdog fail-soft), '
                   'hence it is named gain here. Larger → stiffer after arrival; smaller → softer '
-                  'after arrival / may sag.')}
+                  'after arrival / may sag.'),
+ # [1.14.3] 0x26 item17..31
+ 'temp_warning_c': ('Motor temperature warning threshold (°C)',
+                    'Latch the axis when t_mos/t_coil stays above this for N ticks. '
+                    'Default 100 = the model recommended limit; lower is more conservative.',
+                    'Meaning: per-joint temperature protection threshold. safety_check.c latches '
+                    'FAULT_R_TEMP after t_mos or t_coil exceeds it for temp_warning_cycles ticks. '
+                    'Range [60,120], default 100. The motor also has its own over-temperature '
+                    'protection (about 100°C); values above it usually make the motor self-protect '
+                    'first, with the err!=1 check as a backstop.'),
+ 'temp_warning_cycles': ('Temperature debounce (ticks)',
+                         'Consecutive over-temperature ticks before latching. Default 5 (~17ms).',
+                         'Meaning: consecutive-tick threshold for the temperature limit. At 300Hz, '
+                         '5 ticks is about 16.7ms. Range [2,50], integer, default 5. Larger is more '
+                         'robust to single-frame spikes but detects overheating later.'),
+ 'fb_stable_frames': ('Feedback settle frames',
+                      'After enable/reconnect, wait for this many frames before enabling the '
+                      'position/overspeed/tracking checks. Default 8.',
+                      'Meaning: motor feedback may contain garbage in the first frames after MIT '
+                      'mode switch or reconnect. Position envelope, overspeed, tracking error and '
+                      'motor err are not checked until this many frames arrive. Range [4,50], '
+                      'integer, default 8. Larger extends the grace window; smaller enters '
+                      'protection sooner.'),
+ 'pos_margin_rad': ('Position envelope margin (rad)',
+                    'How far past the soft limit is still tolerated. Default 0.05 rad.',
+                    'Meaning: position envelope threshold = soft limit ± this margin. Past it the '
+                    'firmware raises POSITION_VIOLATION immediately and latches after '
+                    'pos_debounce_cycles consecutive violations. Range [0,0.2], default 0.05. '
+                    'Larger is more tolerant but detects real violations later.'),
+ 'pos_recover_band_rad': ('Unpowered recovery band (rad)',
+                          'When disabled, a small overshoot is not latched and is left to the '
+                          'controlled enable return; larger overshoot still latches. Default 0.30.',
+                          'Meaning: when disabled and the overshoot is within this band, position '
+                          'latching is not accumulated; the enable path clamps q_ref and brings '
+                          'the axis back. Beyond the band it still latches. Range [0.05,0.5], '
+                          'default 0.30. This covers gravity-driven drift after disable, but does '
+                          'not replace the soft limits.'),
+ 'overspeed_factor': ('Overspeed ratio (×vel_max)',
+                      '|dq| > vel_max × this ratio for N ticks -> OVERSPEED latch. Default 1.5.',
+                      'Meaning: overspeed threshold relative to vel_max. Range [1.1,2.0], default '
+                      '1.5. Note that MIT feedback dq is bounded by the quantization range: for '
+                      'J5~J7 with vel_max=20.944, 1.5×=31.4 is above the 12-bit range 30, so the '
+                      'wrist overspeed latch is unreachable with defaults; set this to ≤1.43 to '
+                      'keep a backstop.'),
+ 'pos_debounce_cycles': ('Position violation debounce (ticks)',
+                         'Consecutive violating ticks before latching. Default 5.',
+                         'Meaning: consecutive-tick threshold for latching a position violation. '
+                         'Range [3,20], integer, default 5. POSITION_VIOLATION is still reported '
+                         'on the first tick; only the latch/disable is delayed.'),
+ 'overspeed_debounce_cycles': ('Overspeed debounce (ticks)',
+                               'Consecutive overspeed ticks before latching. Default 5.',
+                               'Meaning: consecutive-tick threshold for latching overspeed. '
+                               'Range [3,20], integer, default 5. Filters single-frame speed '
+                               'spikes; sustained overspeed still latches.'),
+ 'follow_debounce_cycles': ('Tracking-error debounce (ticks)',
+                            'In MOVE_J/MOVE_JS, consecutive |q-q_ref| violations before latching. '
+                            'Default 5.',
+                            'Meaning: consecutive-tick threshold for latching tracking error. '
+                            'Range [2,20], integer, default 5. Only active in position modes; '
+                            'zero-gravity and joint_follow are exempt.'),
+ 'motor_err_debounce_cycles': ('Motor error debounce (ticks)',
+                               'Consecutive err!=1 ticks while enabled before latching / '
+                               'upgrading to arm-wide drop_hold. Default 20.',
+                               'Meaning: consecutive-tick threshold for a motor self-reported '
+                               'fault. Range [5,50], integer, default 20 (~67ms). Filters the '
+                               'enable transition; a sustained fault latches the axis, and a '
+                               'previously healthy axis escalates to arm-wide drop_hold.'),
+ 'hold_kp_scale': ('Fail-soft hold kp scale',
+                   'Holding stiffness after watchdog/link loss = mit_kp × this. Default 0.6; '
+                   'park uses 1.0.',
+                   'Meaning: kp scale relative to mit_kp during fail-soft hold. Range [0.2,2.0], '
+                   'default 0.6. Note the motor MIT kp hard cap of 500: for J1/J2 mit_kp=400, '
+                   'values above 1.25 silently saturate in the driver even though readback shows '
+                   'the setting.'),
+ 'hold_kd_scale': ('Fail-soft hold kd scale',
+                   'Holding damping after watchdog/link loss = mit_kd × this. Default 1.0.',
+                   'Meaning: kd scale relative to mit_kd during fail-soft hold. Range [0.2,2.0], '
+                   'default 1.0. Likewise the kd hard cap of 5: for J1~J4 mit_kd=5, values above '
+                   '1.0 silently saturate.'),
+ 'zg_drag_kd': ('Zero-gravity drag kd',
+                'MIT kd in zero-gravity mode (kp=0). Default 0.1; smaller is floatier, larger is '
+                'stickier.',
+                'Meaning: MIT kd sent during zero-gravity drag. Range [0.01,1.0], default 0.1. In '
+                'this mode kp=0 and torque comes from gravity feedforward + drag friction + the '
+                'limit wall.'),
+ 'following_error': ('Tracking-error limit (rad)',
+                     'In MOVE_J/MOVE_JS, |q-q_ref| above this for N ticks latches a tracking '
+                     'fault. The 1.14.3 default 2.0 is a measurement placeholder; measure before '
+                     'production.',
+                     'Meaning: tracking-error threshold in position modes. Range [0.05,2.0], '
+                     'default 2.0 (placeholder). A 2.0 default is too large for most joint ranges '
+                     'and effectively disables the main stall/jam protection; production defaults '
+                     'must be measured per axis and written to defaults.c.'),
+ 'jf_vel_max': ('joint_follow speed cap (rad/s)',
+                'dq clamp for 0x08 joint_follow only; does not affect 0x0D/normal movej. Default '
+                '= hardware limit.',
+                'Meaning: speed capability cap dedicated to the joint_follow session, separate '
+                'from vel_max on the normal motion path. Range [0.1, that joint speed_hw_max], '
+                'default 6.283/6.283/5.864/5.864/20.944×3. joint_follow already exempts '
+                'position/overspeed latching, so raising this lets the slave follow faster.'),
+ # [1.14.3] 0x28 item32..34
+ 'watchdog_timeout_s': ('Command watchdog timeout (s)',
+                        'No valid command for this long -> watchdog trips into fail-soft hold. '
+                        'Default 0.10s.',
+                        'Meaning: command watchdog timeout. Range [0.05,2.0], default 0.10. The '
+                        'host must resend motion commands faster than 1/this value; a larger '
+                        'value tolerates longer network stalls but also lengthens the '
+                        'uncontrolled window. Persisted by 0x25.'),
+ 'fb_stale_s': ('Feedback stale timeout (s)',
+                'No new feedback for this long (whole arm or one axis) -> FEEDBACK_STALE. '
+                'Default 0.08s.',
+                'Meaning: feedback-stale timeout. Range [0.08,0.5], default 0.08 (24 ticks). The '
+                'lower bound is coupled to REG_REPLY_WINDOW_TICKS=20 (20 <= 24-4); do not lower '
+                'it. Single-axis staleness goes to drop_hold; all-axis staleness goes to '
+                'EMERGENCY. Persisted by 0x25.'),
+ 'status_rate_hz': ('Status frame rate (Hz)',
+                    '100 or 300. Default 100 keeps old SDKs compatible; new SDKs/teleop may use '
+                    '300 to match the control loop.',
+                    'Meaning: main-loop RSP_STATUS (0x40) send rate; only 100 or 300 is accepted. '
+                    'At 300Hz, 153B×300 ≈ 46KB/s, so measure USB CDC drops and host CPU. 100Hz is '
+                    'the default and preserves old-SDK behavior. Persisted by 0x25; if 300 is '
+                    'saved, an old SDK connecting later will also receive 300Hz.')}
 
 FF_LABELS = ['Master switch (total dynamics feedforward)',
  'Gravity',

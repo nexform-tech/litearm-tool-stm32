@@ -1682,6 +1682,8 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '0x22 (kp/kd/tau_max 按关节成组)': '0x22 (kp/kd/tau_max grouped by joint)',
  '0x23 (q_min/q_max 成组, 须 q_min<q_max)': '0x23 (q_min/q_max grouped, requires q_min<q_max)',
  '{detail}\n\n范围 {range}': '{detail}\n\nRange {range}',
+ '{detail}\n\n可选 {choices}': '{detail}\n\nchoices: {choices}',
+ '逐关节': 'per-joint',
  '执行中: {what} …': 'Running: {what} …',
  '调参[{what}]': 'Tuning[{what}]',
  '选择 HYY/SE1 辨识配置': 'Select HYY/SE1 identification config',

@@ -42,6 +42,22 @@ joints:
     friction_fc1: -1.2027613259 # (v2) 负库仑 Nm
     drag_gain: 0.6
     kd_extra: 6.0          # [段③] τ 域软件微分阻尼 (腕部必须 0)
+    # ---- [1.14.3] 0x26 item17..31 逐关节安全/限制 ----
+    temp_warning_c: 100.0
+    temp_warning_cycles: 5
+    fb_stable_frames: 8
+    pos_margin_rad: 0.05
+    pos_recover_band_rad: 0.3
+    overspeed_factor: 1.5
+    pos_debounce_cycles: 5
+    overspeed_debounce_cycles: 5
+    follow_debounce_cycles: 5
+    motor_err_debounce_cycles: 20
+    hold_kp_scale: 0.6
+    hold_kd_scale: 1.0
+    zg_drag_kd: 0.1
+    following_error: 2.0
+    jf_vel_max: 6.283
   - name: J2
     kp: 400.0
     kd: 5.0
@@ -61,6 +77,22 @@ joints:
     friction_fc1: -1.6098626827
     drag_gain: 0.6
     kd_extra: 6.0          # [段③] τ 域软件微分阻尼 (腕部必须 0)
+    # ---- [1.14.3] 0x26 item17..31 逐关节安全/限制 ----
+    temp_warning_c: 100.0
+    temp_warning_cycles: 5
+    fb_stable_frames: 8
+    pos_margin_rad: 0.05
+    pos_recover_band_rad: 0.3
+    overspeed_factor: 1.5
+    pos_debounce_cycles: 5
+    overspeed_debounce_cycles: 5
+    follow_debounce_cycles: 5
+    motor_err_debounce_cycles: 20
+    hold_kp_scale: 0.6
+    hold_kd_scale: 1.0
+    zg_drag_kd: 0.1
+    following_error: 2.0
+    jf_vel_max: 6.283
   - name: J3
     kp: 300.0
     kd: 4.0
@@ -80,6 +112,22 @@ joints:
     friction_fc1: -0.4179275663
     drag_gain: 0.6
     kd_extra: 6.0          # [段③] τ 域软件微分阻尼 (腕部必须 0)
+    # ---- [1.14.3] 0x26 item17..31 逐关节安全/限制 ----
+    temp_warning_c: 100.0
+    temp_warning_cycles: 5
+    fb_stable_frames: 8
+    pos_margin_rad: 0.05
+    pos_recover_band_rad: 0.3
+    overspeed_factor: 1.5
+    pos_debounce_cycles: 5
+    overspeed_debounce_cycles: 5
+    follow_debounce_cycles: 5
+    motor_err_debounce_cycles: 20
+    hold_kp_scale: 0.6
+    hold_kd_scale: 1.0
+    zg_drag_kd: 0.1
+    following_error: 2.0
+    jf_vel_max: 5.864
   - name: J4          # 非对称限位 (上限近 0)
     kp: 300.0
     kd: 5.0
@@ -99,6 +147,22 @@ joints:
     friction_fc1: -0.4929894835
     drag_gain: 0.6
     kd_extra: 6.0          # [段③] τ 域软件微分阻尼 (腕部必须 0)
+    # ---- [1.14.3] 0x26 item17..31 逐关节安全/限制 ----
+    temp_warning_c: 100.0
+    temp_warning_cycles: 5
+    fb_stable_frames: 8
+    pos_margin_rad: 0.05
+    pos_recover_band_rad: 0.3
+    overspeed_factor: 1.5
+    pos_debounce_cycles: 5
+    overspeed_debounce_cycles: 5
+    follow_debounce_cycles: 5
+    motor_err_debounce_cycles: 20
+    hold_kp_scale: 0.6
+    hold_kd_scale: 1.0
+    zg_drag_kd: 0.1
+    following_error: 2.0
+    jf_vel_max: 5.864
   - name: J5
     kp: 50.0
     kd: 2.5
@@ -118,6 +182,22 @@ joints:
     friction_fc1: -0.0984806607
     drag_gain: 0.6
     kd_extra: 0.0          # [段③] τ 域软件微分阻尼 (腕部必须 0)
+    # ---- [1.14.3] 0x26 item17..31 逐关节安全/限制 ----
+    temp_warning_c: 100.0
+    temp_warning_cycles: 5
+    fb_stable_frames: 8
+    pos_margin_rad: 0.05
+    pos_recover_band_rad: 0.3
+    overspeed_factor: 1.5
+    pos_debounce_cycles: 5
+    overspeed_debounce_cycles: 5
+    follow_debounce_cycles: 5
+    motor_err_debounce_cycles: 20
+    hold_kp_scale: 0.6
+    hold_kd_scale: 1.0
+    zg_drag_kd: 0.1
+    following_error: 2.0
+    jf_vel_max: 20.944
   - name: J6
     kp: 50.0
     kd: 2.5
@@ -137,6 +217,22 @@ joints:
     friction_fc1: -0.0867767902
     drag_gain: 0.6
     kd_extra: 0.0          # [段③] τ 域软件微分阻尼 (腕部必须 0)
+    # ---- [1.14.3] 0x26 item17..31 逐关节安全/限制 ----
+    temp_warning_c: 100.0
+    temp_warning_cycles: 5
+    fb_stable_frames: 8
+    pos_margin_rad: 0.05
+    pos_recover_band_rad: 0.3
+    overspeed_factor: 1.5
+    pos_debounce_cycles: 5
+    overspeed_debounce_cycles: 5
+    follow_debounce_cycles: 5
+    motor_err_debounce_cycles: 20
+    hold_kp_scale: 0.6
+    hold_kd_scale: 1.0
+    zg_drag_kd: 0.1
+    following_error: 2.0
+    jf_vel_max: 20.944
   - name: J7
     kp: 50.0
     kd: 2.5
@@ -156,6 +252,22 @@ joints:
     friction_fc1: -0.0788818003
     drag_gain: 0.6
     kd_extra: 0.0          # [段③] τ 域软件微分阻尼 (腕部必须 0)
+    # ---- [1.14.3] 0x26 item17..31 逐关节安全/限制 ----
+    temp_warning_c: 100.0
+    temp_warning_cycles: 5
+    fb_stable_frames: 8
+    pos_margin_rad: 0.05
+    pos_recover_band_rad: 0.3
+    overspeed_factor: 1.5
+    pos_debounce_cycles: 5
+    overspeed_debounce_cycles: 5
+    follow_debounce_cycles: 5
+    motor_err_debounce_cycles: 20
+    hold_kp_scale: 0.6
+    hold_kd_scale: 1.0
+    zg_drag_kd: 0.1
+    following_error: 2.0
+    jf_vel_max: 20.944
 global:
   fric_db: 0.02        # 摩擦 tanh 死区带宽 rad [1e-4,0.5]
   wall_margin: 0.02  # 限位墙提前角 rad [0,0.5]
@@ -170,6 +282,10 @@ global:
   wall_fw_kd: 0.8         # 墙区叠加固件 kd Nm·s/rad [0,5]
   # ---- [段③ §6.2] ----
   hold_kp_gain: 2.0       # 到位增刚倍数 [0,5]
+  # ---- [1.14.3] 0x28 item32..34 全局安全/通信 ----
+  watchdog_timeout_s: 0.10
+  fb_stale_s: 0.08
+  status_rate_hz: 100
 
   # ff_mask 逐位: MASTER=1 G=2 INERTIA=4 CORIOLIS=8 FRICTION=16
   #               INTEGRAL=32 WALL=64 QUANT=128 VELREF=256

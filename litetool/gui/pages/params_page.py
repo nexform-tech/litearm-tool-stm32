@@ -194,6 +194,7 @@ class ParamsPage(QWidget):
         gg.setHorizontalSpacing(8)
         gg.setVerticalSpacing(6)
         self._g_spins = {}
+        self._g_choices = {}          # [1.14.3] 离散值项 (status_rate_hz) -> QComboBox
         self._g_captions = {}
         self._g_model = None
         NCOL = 3
@@ -221,6 +222,19 @@ class ParamsPage(QWidget):
                 self._g_model.setToolTip(tt)
                 cv.addWidget(cap)
                 cv.addWidget(self._g_model)
+            elif gp.choices:
+                # [1.14.3] status_rate_hz 只接受 100/300, 用下拉框而不是可随便输入的
+                # QDoubleSpinBox, 免得用户填 150 后被固件 ERR{0x28,0x02}。
+                cap = _cap(gp.label_text(), tt)
+                cb = QComboBox()
+                for v in gp.choices:
+                    cb.addItem(f"{v:g} {gp.unit}".strip(), float(v))
+                cb.setToolTip(i18n.tr("{detail}\n\n可选 {choices}",
+                                      detail=tt,
+                                      choices=", ".join(f"{v:g}" for v in gp.choices)))
+                self._g_choices[gp.key] = cb
+                cv.addWidget(cap)
+                cv.addWidget(cb)
             elif gp.is_array:
                 cap = _cap(i18n.tr("{label}  (x, y, z)", label=gp.label_text()), tt)
                 hb = QHBoxLayout()
@@ -444,6 +458,8 @@ class ParamsPage(QWidget):
         for w in self._g_spins.values():
             for s in (w if isinstance(w, list) else [w]):
                 s.setEnabled(ready)
+        for cb in self._g_choices.values():
+            cb.setEnabled(ready)
         if self._g_model is not None:
             self._g_model.setEnabled(ready)
 
@@ -774,6 +790,14 @@ class ParamsPage(QWidget):
             else:
                 cap.setText(gp.label_text())
             cap.setToolTip(self._param_tooltip(gp))
+            if gp.choices:
+                cb = self._g_choices.get(gp.key)
+                if cb is not None:
+                    cb.setToolTip(i18n.tr(
+                        "{detail}\n\n可选 {choices}",
+                        detail=self._param_tooltip(gp),
+                        choices=", ".join(f"{v:g}" for v in gp.choices)))
+                continue
             spins = self._g_spins.get(gp.key)
             for sp in (spins if isinstance(spins, list) else [spins]):
                 if sp is None:
@@ -807,6 +831,14 @@ class ParamsPage(QWidget):
                     self._g_model.blockSignals(True)
                     self._g_model.setCurrentIndex(int(v))
                     self._g_model.blockSignals(False)
+                continue
+            if gp.choices:
+                cb = self._g_choices[gp.key]
+                idx = cb.findData(float(v))
+                cb.blockSignals(True)
+                if idx >= 0:
+                    cb.setCurrentIndex(idx)
+                cb.blockSignals(False)
                 continue
             w = self._g_spins[gp.key]
             for s in (w if isinstance(w, list) else [w]):
@@ -1132,6 +1164,8 @@ class ParamsPage(QWidget):
                 continue          # 板子没有这项 —— 不显示, 也不能被"全量下发"带出去
             if gp.key == "friction_model":
                 g[gp.key] = self._g_model.currentIndex()
+            elif gp.choices:
+                g[gp.key] = float(self._g_choices[gp.key].currentData())
             elif gp.is_array:
                 g[gp.key] = [s.value() for s in self._g_spins[gp.key]]
             else:

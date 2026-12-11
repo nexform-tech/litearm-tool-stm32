@@ -70,7 +70,8 @@ class _FakeParams:
         self._arm = arm
         self.kp = [400.0, 400.0, 300.0, 300.0, 50.0, 50.0, 50.0]
         self.kd = [2.0] * 7
-        self.tau_max = [40.0] * 7
+        # 1.14.3 出厂峰值: J1/J2 97, J3/J4 40, J5~J7 12.5
+        self.tau_max = [97.0, 97.0, 40.0, 40.0, 12.5, 12.5, 12.5]
         self.q_min = [-3.0] * 7
         self.q_max = [3.0] * 7
         self.speed_limit = [4.0] * 7

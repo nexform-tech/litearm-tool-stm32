@@ -215,6 +215,13 @@ def _fmt(v: float) -> str:
 #: 固件 `params_set_joint_ctrl` 同口径拒绝 (ERR{0x22,0x02})。
 TAU_HARD_MAX = (97.0, 97.0, 40.0, 40.0, 12.5, 12.5, 12.5)
 
+#: [1.14.3] 0x0D `vel_max` 的逐关节硬件上限 (24V 空载最大转速, rad/s):
+#:   J1/J2 DM-J6248P 60rpm = 6.283, J3/J4 DM-J4340P 56rpm = 5.864,
+#:   J5~J7 DM-J4310P 200rpm = 20.944。
+#: 固件 `params_set_joint_motion` 同口径拒绝 (ERR{0x0D,0x02})。
+#: ⚠ 不是 MIT 量化量程 `limits.dq_max` (20/10/30)。
+SPEED_HW_MAX = (6.283, 6.283, 5.864, 5.864, 20.944, 20.944, 20.944)
+
 JOINT_PARAMS: list[JointParam] = [
     # key              label(中文)           unit        lo     hi      dec  kind      item
     JointParam("kp",           "kp 刚度",          "Nm/rad",  0.0,   500.0,  1, "ctrl"),

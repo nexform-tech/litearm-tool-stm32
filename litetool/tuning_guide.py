@@ -67,7 +67,7 @@ SYMPTOM_TABLE = [
     ("抖动 / 啸叫 / 高频振", "kp↓、kd↑ (≤5)", "jerk/acc 为编译期常量, 只读提示见 defaults.c 注释"),
     ("过冲 / 到位回冲", "kd↑ (≤5)", "另有 S 曲线常数在 defaults.c (编译期)"),
     ("τ 恒贴 ±tau_max (饱和)", "降速度包络 / 减负载, 勿加 kp", "饱和=力矩预算不足, 不是刚度不够"),
-    ("触发跟随误差 FAULT", "speed_limit / vel_max 降", "跟随误差上限在固件 (0.25~0.35 rad 依轴)"),
+    ("触发跟随误差 FAULT", "speed_limit / vel_max 降", "跟随误差上限在固件 (1.14.3 起 0x26 item30 逐轴可调; 默认 2.0 为测量占位)"),
     ("手感试验参考", "friction_model 0/1 切换、ff_mask 位开关", "见下方 ff_mask 位含义脚注"),
 ]
 

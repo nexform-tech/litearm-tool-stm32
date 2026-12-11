@@ -56,6 +56,12 @@ def test_vec_item_numbers_match_write_protocol():
                    "kd_extra": 15, "drag_gain": 16}
 
 
+def test_speed_hw_max_matches_firmware_1_14_3():
+    """0x0D cap = 24V 空载最大转速, 逐关节; 不是 limits.dq_max (20/10/30)。"""
+    assert C.SPEED_HW_MAX == (6.283, 6.283, 5.864, 5.864,
+                              20.944, 20.944, 20.944)
+
+
 def test_global_ranges_match_firmware():
     spec = {"fric_db": (1e-4, 0.5), "wall_margin": (0.0, 0.5),
             "friction_slew": (0.0, 500.0), "payload_mass": (0.0, 20.0),

@@ -26,7 +26,7 @@ joints:
   - name: J1          # DM6248P; q_min/q_max = URDF 硬限位内缩 1°
     kp: 400.0         # 关节 MIT 刚度 Nm/rad
     kd: 5.0           # 阻尼 Nm·s/rad
-    tau_max: 60.0     # 力矩钳幅 Nm
+    tau_max: 97.0     # 力矩钳幅 Nm
     q_min: -2.809547  # 软限位下界 rad
     q_max: 2.809547   # 软限位上界 rad
     friction: 0.0     # v1 库仑摩擦 Nm (v2 用时保持 0)
@@ -45,7 +45,7 @@ joints:
   - name: J2
     kp: 400.0
     kd: 5.0
-    tau_max: 87.0
+    tau_max: 97.0
     q_min: -1.727547
     q_max: 1.727547
     friction: 0.0
@@ -64,7 +64,7 @@ joints:
   - name: J3
     kp: 300.0
     kd: 4.0
-    tau_max: 30.0
+    tau_max: 40.0
     q_min: -2.809547
     q_max: 2.809547
     friction: 0.0
@@ -83,7 +83,7 @@ joints:
   - name: J4          # 非对称限位 (上限近 0)
     kp: 300.0
     kd: 5.0
-    tau_max: 36.0
+    tau_max: 40.0
     q_min: -3.071547
     q_max: 0.017547
     friction: 0.0
@@ -102,7 +102,7 @@ joints:
   - name: J5
     kp: 50.0
     kd: 2.5
-    tau_max: 10.0
+    tau_max: 12.5
     q_min: -2.809547
     q_max: 2.809547
     friction: 0.0
@@ -121,7 +121,7 @@ joints:
   - name: J6
     kp: 50.0
     kd: 2.5
-    tau_max: 11.0
+    tau_max: 12.5
     q_min: -1.553547
     q_max: 1.553547
     friction: 0.0
@@ -140,7 +140,7 @@ joints:
   - name: J7
     kp: 50.0
     kd: 2.5
-    tau_max: 8.0
+    tau_max: 12.5
     q_min: -1.553547
     q_max: 1.553547
     friction: 0.0

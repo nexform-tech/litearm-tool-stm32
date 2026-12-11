@@ -4,9 +4,11 @@
   · `CMD_SET_JOINT_MOTION 0x0D`  payload = idx + 4×f32 (17B)
   · `CMD_GET_JOINT_MOTION 0x0E`  payload = idx (1B) -> `RSP_JOINT_MOTION 0x58`
     应答 = idx + 4×f32 (17B)
-  · 校验: 全部有限且 >0; `speed_limit <= vel_max <= limits.dq_max`;
+  · 校验 (1.14.3 起): 全部有限且 >0;
+    `speed_limit <= vel_max <= speed_hw_max` (逐关节 6.283/6.283/5.864/
+    5.864/20.944×3, 24V 空载最大转速; 不是 MIT 量化量程 `limits.dq_max`);
     `acc_max <= 1000 rad/s²`; `jerk <= 10000 rad/s³`; 任一非法整帧拒绝 (原子)。
-  · **RAM-only**: 这四项不在 flash v12 的可持久化子集里, 重启回编译期默认
+  · **RAM-only**: 这四项不在 flash v13 的可持久化子集里, 重启回编译期默认
     (`User/litearm/params/defaults.c` 的逐关节表)。`tau_max` 仍走 0x22,
     可在 [参数表] 页修改并 `save_params()` 保存。
 
@@ -23,13 +25,16 @@ from PyQt5.QtWidgets import (QAbstractItemView, QLabel, QTableWidget,
 
 from litetool import i18n
 from litetool import params_io as PIO
+from litetool.param_catalog import SPEED_HW_MAX
 from litetool.gui.i18n_ui import TrButton, tr_header
 from litetool.gui.pages.common import group, hint, note, row
 
-#: 行 = (key, 中文标签, 单位, 下限, 上限, 小数位)
+#: 行 = (key, 中文标签, 单位, 下限, 上限, 小数位)。
+#: speed_limit / vel_max 的上限按关节取 `SPEED_HW_MAX[j]` (见 `_parse`)，
+#: 这里的 hi 只作通用显示/兜底。
 ROWS: Tuple[Tuple[str, str, str, float, float, int], ...] = (
-    ("speed_limit", "speed_limit 命令速度上限", "rad/s",  0.01, 30.0,  3),
-    ("vel_max",     "vel_max 安全速度包络",     "rad/s",  0.01, 30.0,  3),
+    ("speed_limit", "speed_limit 命令速度上限", "rad/s",  0.01, max(SPEED_HW_MAX), 3),
+    ("vel_max",     "vel_max 安全速度包络",     "rad/s",  0.01, max(SPEED_HW_MAX), 3),
     ("acc_max",     "acc_max 加速度上限",       "rad/s²", 0.10, 1000.0, 2),
     ("jerk",        "jerk 加加速度上限",        "rad/s³", 0.10, 10000.0, 1),
 )
@@ -94,7 +99,7 @@ class MotionPage(QWidget):
                        "长期值请改固件 defaults.c 的逐关节表。"),
                   note("tau_max 不在这里 —— 它仍走 0x22，在 [参数表] 页修改并可保存。"),
                   note("0x08 joint-follow 使用 0x0A 的另一组 vel_max，不受本页影响。"),
-                  hint("24V 参考：J1/J2 ≈4.0、J3/J4 ≈3.5/3.4、J5~J7 ≈11/8/12 rad/s。"
+                  hint("1.14.3 硬件上限：J1/J2 6.283、J3/J4 5.864、J5~J7 20.944 rad/s。"
                        "vel_max 同时是超速判据（1.5×）的包络；运动中降低它可能立即触发超速锁存。"))
 
         lay = QVBoxLayout(self)
@@ -184,6 +189,9 @@ class MotionPage(QWidget):
                 if txt in ("", "—"):
                     self._set_na(ri, j)
                     continue
+                # [1.14.3] 0x0D 的 speed/vel 上限是逐关节硬件上限, 不是统一的 30。
+                if key in ("speed_limit", "vel_max"):
+                    hi = SPEED_HW_MAX[j]
                 try:
                     v = float(txt)
                     if v != v:

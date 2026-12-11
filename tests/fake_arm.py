@@ -114,14 +114,17 @@ class _FakeParams:
             acc_max=self.acc_max[idx], jerk=self.jerk[idx]))
 
     def set_joint_motion(self, idx, speed_limit, vel_max, acc_max, jerk):
-        """与固件 `params_set_joint_motion` 同口径: 有限且 >0, speed<=vel,
-        acc<=1000, jerk<=10000; 任一非法 -> ERR{0x0D,0x02} (原子)。"""
+        """与固件 `params_set_joint_motion` 同口径 (1.14.3): 有限且 >0, speed<=vel,
+        vel<=该关节 speed_hw_max, acc<=1000, jerk<=10000;
+        任一非法 -> ERR{0x0D,0x02} (原子)。"""
         idx = self._check_idx(idx)
+        from litetool import param_catalog as _C
         vals = (float(speed_limit), float(vel_max), float(acc_max), float(jerk))
         sp, vm, am, jk = vals
         finite = all(v == v and abs(v) <= 3.4028235e38 for v in vals)
         if (not finite or sp <= 0.0 or vm <= 0.0 or am <= 0.0 or jk <= 0.0
-                or sp > vm or am > 1000.0 or jk > 10000.0):
+                or sp > vm or vm > _C.SPEED_HW_MAX[idx]
+                or am > 1000.0 or jk > 10000.0):
             raise pa.CommandRejectedError(
                 "joint motion 非法 (固件 ERR{0x0D,0x02})", cmd=0x0D, code=0x02)
         self._record("set_joint_motion", (idx,) + vals)

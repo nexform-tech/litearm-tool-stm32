@@ -10,6 +10,7 @@
 纯 Python 无 Qt —— GUI 与 测试/yaml 导入导出 共用本表, 保证 UI 范围 == 固件钳幅。
 GUI 侧先按此表校验提示, 固件仍兜底钳制/拒绝。
 """
+import struct
 from dataclasses import dataclass, replace
 
 from litetool import i18n
@@ -119,13 +120,18 @@ class JointParam:
     hi: float
     decimals: int
     kind: str
-    item: int = 0     # kind=='vec' 时的 0x26 item 号 (1..11, 15, 16)
+    item: int = 0     # kind=='vec' 时的 0x26 item 号 (1..11, 15..31)
     safety: bool = False  # [2026-09-14] 安全类字段: 变化必须独立高亮 + 强制说明, 不适用比率阈值
+    integer: bool = False  # 只接受整数值 (固件对 18/19/23..26 要求 v==floor(v))
+    hi_by_joint: tuple = ()  # 逐关节上限 (空 = 用 hi); item31 jf_vel_max 用
     role: str = ""    # [调参指南] 作用一句话 (tooltip 用)
     hint: str = ""    # [调参指南] 改参提示 (tooltip 用)
     detail: str = ""  # [调参指南] 详解 2-4 句 (tooltip 与指南页同源)
 
     def range_text(self) -> str:
+        if self.hi_by_joint:
+            vals = "/".join(_fmt(v) for v in self.hi_by_joint)
+            return f"[{_fmt(self.lo)} .. {i18n.tr('逐关节')} {vals}] {self.unit}"
         return f"[{_fmt(self.lo)}, {_fmt(self.hi)}] {self.unit}"
 
     def label_text(self) -> str:
@@ -163,7 +169,8 @@ class GlobalParam:
     decimals: int
     item: int         # 0x28/0x2C item
     subs: tuple = (0,)   # 分量下标; (0,1,2) = 数组
-    model: bool = False  # 0/1 二值 (friction_model)
+    model: bool = False  # 0/1/2 枚举 (friction_model)
+    choices: tuple = ()  # 离散取值 (status_rate_hz = 100/300); 空 = 连续范围
     safety: bool = False  # [2026-09-14] 安全类字段 (见 JointParam.safety)
     role: str = ""
     hint: str = ""
@@ -176,6 +183,8 @@ class GlobalParam:
     def range_text(self) -> str:
         if self.model:
             return i18n.tr("{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}")
+        if self.choices:
+            return "{" + ", ".join(_fmt(v) for v in self.choices) + f"}} {self.unit}".strip()
         return f"[{_fmt(self.lo)}, {_fmt(self.hi)}] {self.unit}".strip()
 
     def label_text(self) -> str:
@@ -215,6 +224,13 @@ def _fmt(v: float) -> str:
 #: 固件 `params_set_joint_ctrl` 同口径拒绝 (ERR{0x22,0x02})。
 TAU_HARD_MAX = (97.0, 97.0, 40.0, 40.0, 12.5, 12.5, 12.5)
 
+#: [1.14.3] 0x0D `vel_max` 的逐关节硬件上限 (24V 空载最大转速, rad/s):
+#:   J1/J2 DM-J6248P 60rpm = 6.283, J3/J4 DM-J4340P 56rpm = 5.864,
+#:   J5~J7 DM-J4310P 200rpm = 20.944。
+#: 固件 `params_set_joint_motion` 同口径拒绝 (ERR{0x0D,0x02})。
+#: ⚠ 不是 MIT 量化量程 `limits.dq_max` (20/10/30)。
+SPEED_HW_MAX = (6.283, 6.283, 5.864, 5.864, 20.944, 20.944, 20.944)
+
 JOINT_PARAMS: list[JointParam] = [
     # key              label(中文)           unit        lo     hi      dec  kind      item
     JointParam("kp",           "kp 刚度",          "Nm/rad",  0.0,   500.0,  1, "ctrl"),
@@ -243,6 +259,23 @@ JOINT_PARAMS: list[JointParam] = [
     # [1.12.0] 逐关节拖动摩擦补偿比例 (厂商 MITDragDemo 的 coeff[i]); 与物理摩擦参数
     #   fv/fc0/fc1 分工: 后者是摩擦模型, 本项是"补多少"的比例。
     JointParam("drag_gain",    "drag_gain 拖动补偿比例", "", 0.0, 5.0, 3, "vec", 16),
+    # ---- [1.14.3] 0x26 item17..31 逐关节安全/限制参数 ----
+    # 范围与固件 params.c `safety_bounds()` / flash_store.c `apply_loaded()` 同源。
+    JointParam("temp_warning_c", "temp_warning_c 温度告警", "°C", 60.0, 120.0, 1, "vec", 17),
+    JointParam("temp_warning_cycles", "temp_warning_cycles 温度去抖", "ticks", 2.0, 50.0, 0, "vec", 18, integer=True),
+    JointParam("fb_stable_frames", "fb_stable_frames 免判帧数", "frames", 4.0, 50.0, 0, "vec", 19, integer=True),
+    JointParam("pos_margin_rad", "pos_margin_rad 位置余量", "rad", 0.0, 0.2, 4, "vec", 20),
+    JointParam("pos_recover_band_rad", "pos_recover_band_rad 可回程带", "rad", 0.05, 0.5, 4, "vec", 21),
+    JointParam("overspeed_factor", "overspeed_factor 超速系数", "×vel_max", 1.1, 2.0, 3, "vec", 22),
+    JointParam("pos_debounce_cycles", "pos_debounce_cycles 位置去抖", "ticks", 3.0, 20.0, 0, "vec", 23, integer=True),
+    JointParam("overspeed_debounce_cycles", "overspeed_debounce_cycles 超速去抖", "ticks", 3.0, 20.0, 0, "vec", 24, integer=True),
+    JointParam("follow_debounce_cycles", "follow_debounce_cycles 跟随去抖", "ticks", 2.0, 20.0, 0, "vec", 25, integer=True),
+    JointParam("motor_err_debounce_cycles", "motor_err_debounce_cycles 电机err去抖", "ticks", 5.0, 50.0, 0, "vec", 26, integer=True),
+    JointParam("hold_kp_scale", "hold_kp_scale fail-soft 持位 kp", "×mit_kp", 0.2, 2.0, 3, "vec", 27),
+    JointParam("hold_kd_scale", "hold_kd_scale fail-soft 持位 kd", "×mit_kd", 0.2, 2.0, 3, "vec", 28),
+    JointParam("zg_drag_kd", "zg_drag_kd 零重力拖动 kd", "Nm·s/rad", 0.01, 1.0, 3, "vec", 29),
+    JointParam("following_error", "following_error 跟随误差上限", "rad", 0.05, 2.0, 4, "vec", 30),
+    JointParam("jf_vel_max", "jf_vel_max joint_follow 速度上限", "rad/s", 0.1, max(SPEED_HW_MAX), 3, "vec", 31, hi_by_joint=SPEED_HW_MAX),
 ]
 
 # [调参指南] 逐关节 tooltip 元数据: key -> (role, hint, detail)。
@@ -353,14 +386,99 @@ _JP_META = {
                   "⚠ 本固件(1.12.0)零重力律固定 kd=0.1、drag_db=0=硬 sign, 不再有 kd 下限/二次稳定项; "
                   "gain 调得明显大于 1 会过补偿, 可能出现单向漂移。"
                   "只在【零重力】与 friction_model=2 路径生效, 常规模运动控制不吃本项。"),
+    # ---- [1.14.3] 0x26 item17..31 ----
+    "temp_warning_c": ("温度告警阈值 (°C)",
+                       "电机 t_mos/t_coil 超此值并连续 N 拍 -> TEMP_WARNING + 单轴锁存。"
+                       "默认 100 = 型号过温建议上限; 调低更保守。",
+                       "含义: 逐关节温度保护阈值。`safety_check.c` 对 t_mos 或 t_coil > 本值持续 "
+                       "`temp_warning_cycles` 拍后锁存该轴 (FAULT_R_TEMP)。范围 [60,120], 默认 100。"
+                       "注意电机内部也有过温保护 (约 100°C): 设得高于它时通常先由电机自保护失能, "
+                       "再由 err!=1 判据兜底。"),
+    "temp_warning_cycles": ("温度告警去抖 (拍)",
+                            "连续超温多少控制拍才锁存。默认 5 拍 (~17ms)。",
+                            "含义: 温度越限的连续拍数门限。300Hz 下 5 拍约 16.7ms。范围 [2,50], "
+                            "必须是整数; 默认 5。调大更抗单帧尖峰, 但过热发现更慢。"),
+    "fb_stable_frames": ("反馈稳定免判帧数",
+                         "使能/重连后先收够这么多帧才启用位置/超速/跟随判据。默认 8 帧。",
+                         "含义: 电机刚切 MIT 或反馈恢复时, 头几帧可能含垃圾; 收满本帧数前不判位置包络、"
+                         "超速、跟随误差和电机 err。范围 [4,50] 整数, 默认 8。调大延长免判窗口, "
+                         "调小更快进入保护。"),
+    "pos_margin_rad": ("位置包络余量 (rad)",
+                       "允许越过软限位多少仍不判越限。默认 0.05 rad。",
+                       "含义: 位置包络阈值 = 软限位 ± 本余量。超过后先上报 POSITION_VIOLATION, "
+                       "连续 `pos_debounce_cycles` 拍仍越限才锁存。范围 [0,0.2], 默认 0.05。"
+                       "调大更宽容, 但真实越限也更晚被发现。"),
+    "pos_recover_band_rad": ("未使能可回程带 (rad)",
+                             "未使能时小幅越界不锁存, 留给 enable 时受控回程; 超过本带仍锁。默认 0.30。",
+                             "含义: 未使能且越界幅度 ≤ 本带时不累积位置锁存, 由 enable 的 q_ref 钳位"
+                             "把轴带回; 超过本带仍按故障锁存。范围 [0.05,0.5], 默认 0.30。"
+                             "放宽可覆盖失能自重滚出限位的工况, 但不能替代软限位。"),
+    "overspeed_factor": ("超速系数 (×vel_max)",
+                         "|dq| > vel_max × 本系数并连续 N 拍 -> OVERSPEED 锁存。默认 1.5。",
+                         "含义: 超速阈值相对 vel_max 的倍率。范围 [1.1,2.0], 默认 1.5。"
+                         "注意 MIT 反馈 dq 受量化量程限制: J5~J7 的 vel_max=20.944 时 "
+                         "1.5×=31.4 已超过 12bit 量程 30, 默认参数下腕部超速锁存实际不可达; "
+                         "要保留兜底可把本项调到 ≤1.43。"),
+    "pos_debounce_cycles": ("位置越限去抖 (拍)",
+                            "位置越限连续多少拍才锁存。默认 5 拍。",
+                            "含义: 位置越限锁存的连续拍数门限。范围 [3,20] 整数, 默认 5。"
+                            "首拍仍上报 POSITION_VIOLATION 做预警, 只有锁存动作被延迟。"),
+    "overspeed_debounce_cycles": ("超速去抖 (拍)",
+                                  "超速连续多少拍才锁存。默认 5 拍。",
+                                  "含义: 超速锁存的连续拍数门限。范围 [3,20] 整数, 默认 5。"
+                                  "用于滤掉单帧速度尖峰, 持续超速仍会锁存。"),
+    "follow_debounce_cycles": ("跟随误差去抖 (拍)",
+                               "MOVE_J/MOVE_JS 下 |q-q_ref| 超限连续多少拍才锁存。默认 5 拍。",
+                               "含义: 跟随误差锁存的连续拍数门限。范围 [2,20] 整数, 默认 5。"
+                               "只在位置类模式生效; 零重力与 joint_follow 不判。"),
+    "motor_err_debounce_cycles": ("电机 err 去抖 (拍)",
+                                  "使能中 err!=1 连续多少拍才锁存/升格整臂持位。默认 20 拍。",
+                                  "含义: 电机自报故障 (err 不等于 1) 的连续拍数门限。范围 [5,50] "
+                                  "整数, 默认 20 (约 67ms)。用于滤掉使能切换瞬态; 持续异常会锁存该轴, "
+                                  "若该轴本来健康则升格为整臂 drop_hold。"),
+    "hold_kp_scale": ("fail-soft 持位 kp 倍率",
+                      "看门狗/断链后持位刚度 = mit_kp × 本值。默认 0.6; park 声明时用 1.0。",
+                      "含义: fail-soft 持位时 kp 相对 mit_kp 的缩放。范围 [0.2,2.0], 默认 0.6。"
+                      "注意电机 MIT kp 硬上限 500: J1/J2 的 mit_kp=400 时本值 >1.25 会被驱动层"
+                      "静默饱和, 读回仍是设定值但实际不是。"),
+    "hold_kd_scale": ("fail-soft 持位 kd 倍率",
+                      "看门狗/断链后持位阻尼 = mit_kd × 本值。默认 1.0。",
+                      "含义: fail-soft 持位时 kd 相对 mit_kd 的缩放。范围 [0.2,2.0], 默认 1.0。"
+                      "同理 kd 硬上限 5: J1~J4 的 mit_kd=5 时本值 >1.0 会被静默饱和。"),
+    "zg_drag_kd": ("零重力拖动 kd",
+                   "零重力模式 MIT kd (kp=0)。默认 0.1; 太小更飘, 太大拖动发涩。",
+                   "含义: 零重力拖动时下发的 MIT kd。范围 [0.01,1.0], 默认 0.1。"
+                   "该模式 kp=0, 力矩由重力前馈 + 拖动摩擦 + 限位墙构成。"),
+    "following_error": ("跟随误差上限 (rad)",
+                        "MOVE_J/MOVE_JS 下 |q-q_ref| 超此值连续 N 拍 -> 跟随误差锁存。"
+                        "1.14.3 默认 2.0 是测量占位, 量产前必须实测。",
+                        "含义: 位置类模式的跟随误差阈值。范围 [0.05,2.0], 默认 2.0 (占位)。"
+                        "默认 2.0 对多数关节行程过大, 实际上会关掉堵转/卡死的主要保护; "
+                        "量产默认应按设计文档 §7.3 实测后按关节填写。"),
+    "jf_vel_max": ("joint_follow 速度上限 (rad/s)",
+                   "0x08 joint_follow 会话的 dq 钳幅; 不影响 0x0D/普通 movej。默认 = 硬件上限。",
+                   "含义: joint_follow 会话专用的速度能力上限, 与普通运动路径的 vel_max 分开。"
+                   "范围 [0.1, 该关节 speed_hw_max], 默认 6.283/6.283/5.864/5.864/20.944×3。"
+                   "joint_follow 会话本就豁免位置/超速锁存, 调大相当于允许从臂跟得更快。"),
 }
 #: [2026-09-14] 安全类字段 —— 它们**同时是控制包络**: `tau_max` 是力矩幅值的唯一兜底
 #: (`control_loop.c` 的 clampf), `q_min/q_max` 是软限位。yaml 的 `torque_max`
 #: (20,20,28,28,10,10,10) 与固件默认 (78,78,21,21,10,10,10) 相差极大 (J1/J2 砍到 1/4),
 #: 而 `[0.1,120]` 的范围校验**不会响**、比率型阈值也覆盖不到 (|20-78|/78 ≈ 0.74)
 #: ⇒ 只能靠显式标记让 UI 独立高亮。
-SAFETY_JOINT_KEYS = frozenset({"tau_max", "q_min", "q_max"})
-SAFETY_GLOBAL_KEYS = frozenset({"gravity"})
+SAFETY_JOINT_KEYS = frozenset({
+    "tau_max", "q_min", "q_max",
+    # [1.14.3] 逐关节安全/限制参数: 改动会影响锁存/持位/跟随行为
+    "temp_warning_c", "temp_warning_cycles", "fb_stable_frames",
+    "pos_margin_rad", "pos_recover_band_rad", "overspeed_factor",
+    "pos_debounce_cycles", "overspeed_debounce_cycles",
+    "follow_debounce_cycles", "motor_err_debounce_cycles",
+    "hold_kp_scale", "hold_kd_scale", "zg_drag_kd",
+    "following_error", "jf_vel_max",
+})
+SAFETY_GLOBAL_KEYS = frozenset({
+    "gravity", "watchdog_timeout_s", "fb_stale_s", "status_rate_hz",
+})
 
 for _i, _p in enumerate(JOINT_PARAMS):
     _r, _h, _d = _JP_META[_p.key]
@@ -397,6 +515,11 @@ GLOBAL_PARAMS: list[GlobalParam] = [
     GlobalParam("wall_fw_kd",     "墙区叠加固件 kd",     "Nm·s/rad", 0.0,  5.0,   3, 17),
     # ---- [段③ §6.2] ----
     GlobalParam("hold_kp_gain",   "到位增刚倍数",        "",        0.0,    5.0,   3, 18),
+    # ---- [1.14.3] 全局安全/通信参数 (0x28/0x2C item32..34) ----
+    GlobalParam("watchdog_timeout_s", "命令看门狗超时", "s",  0.05,  2.0, 3, 32),
+    GlobalParam("fb_stale_s",         "反馈陈旧超时",   "s",  0.08,  0.5, 3, 33),
+    GlobalParam("status_rate_hz",     "状态帧速率",     "Hz", 100.0, 300.0, 0, 34,
+                choices=(100.0, 300.0)),
 ]
 
 # [调参指南] 全局 tooltip 元数据: key -> (role, hint, detail)
@@ -461,6 +584,23 @@ _GP_META = {
                      "同时令 τ=G(q_hold)、冻结 q_ref —— 即「到位增刚」，由 kp 而非积分承担持位刚度。"
                      "⚠ 命名: 本项与固件里另一个同名参数(hold_kp_scale=0.6, 看门狗 fail-soft 的降额倍数)"
                      "语义完全不同, 故此处命名为 gain。调大→到位后更硬; 调小→到位后更软/可能下垂。"),
+    # ---- [1.14.3] 0x28 item32..34 ----
+    "watchdog_timeout_s": ("命令看门狗超时 (s)",
+                           "超过这么久没有有效命令 -> 看门狗置位, 进入 fail-soft 持位。默认 0.10s。",
+                           "含义: 命令看门狗的超时时间。范围 [0.05,2.0], 默认 0.10。"
+                           "上位机须以高于 1/本值的频率重发运动命令; 调大能容忍更长的网络停顿, "
+                           "但失控窗口也变长。该值经 0x25 保存。"),
+    "fb_stale_s": ("反馈陈旧超时 (s)",
+                   "整臂/单轴超过这么久没有新反馈帧 -> FEEDBACK_STALE。默认 0.08s。",
+                   "含义: 反馈陈旧判据超时。范围 [0.08,0.5], 默认 0.08 (24 拍)。"
+                   "下限与固件寄存器应答窗口 REG_REPLY_WINDOW_TICKS=20 拍耦合 (20 <= 24-4), "
+                   "不要再调低。单轴陈旧走 drop_hold, 全轴陈旧走 EMERGENCY。经 0x25 保存。"),
+    "status_rate_hz": ("状态帧速率 (Hz)",
+                       "100 或 300。默认 100 保持老 SDK 兼容; 新 SDK/遥操可设 300 与控制环同拍。",
+                       "含义: 主循环状态帧 (RSP_STATUS 0x40) 的发送速率, 只接受 100 或 300。"
+                       "300Hz 时 153B×300 ≈ 46KB/s, 需要实测 USB CDC 丢帧与主机 CPU; "
+                       "100Hz 是默认值, 老 SDK 行为不变。该值经 0x25 保存; 若保存 300, "
+                       "之后接入的老 SDK 也会收到 300Hz, 需自行评估。"),
 }
 for _i, _p in enumerate(GLOBAL_PARAMS):
     _r, _h, _d = _GP_META[_p.key]
@@ -503,19 +643,38 @@ FF_VEC_LEN = 7
 # ---------------------------------------------------------------------------
 # 数值校验/钳制
 # ---------------------------------------------------------------------------
+def _f32(v: float) -> float:
+    """把 Python double 折成固件实际使用的 float32 (边界比较必须同精度)。"""
+    return struct.unpack("<f", struct.pack("<f", float(v)))[0]
+
+
 def check_value(lo: float, hi: float, v, model: bool = False,
+                choices: tuple = (), integer: bool = False,
                 label: str = "") -> str | None:
-    """返回错误信息 (None=合法)。model=True 时只允许 0/1。"""
+    """返回错误信息 (None=合法)。
+
+    model=True 时只允许 0/1/2 (friction_model);
+    choices 非空时只允许列出的离散值 (status_rate_hz = 100/300);
+    integer=True 时要求 v == floor(v) (固件的拍数/帧数项)。
+    边界按 float32 比较: 固件把 f32 原样与 f32 常量比较, 用 double 会误杀
+    `20.944f` 这类恰好落在上限的值 (float32(20.944) = 20.944000244...)。
+    """
     label = label or i18n.tr("值")
     if isinstance(v, bool) or not isinstance(v, (int, float)):
         return i18n.tr("{label} 须为数值", label=label)
-    f = float(v)
+    f = _f32(float(v))
     if f != f:                                   # NaN
         return i18n.tr("{label} 为 NaN", label=label)
     if model:
         return None if f in (0.0, 1.0, 2.0) else \
             i18n.tr("{label} 摩擦模型仅允许 0/1/2", label=label)
-    if not (lo <= f <= hi):
+    if choices:
+        return None if f in choices else \
+            i18n.tr("{label} 仅允许 {choices}",
+                    label=label, choices=", ".join(_fmt(x) for x in choices))
+    if integer and f != float(int(f)):
+        return i18n.tr("{label} 必须为整数 (实际 {value})", label=label, value=_fmt(f))
+    if not (_f32(lo) <= f <= _f32(hi)):
         return i18n.tr("{label}={value} 超出范围 [{lo}, {hi}]",
                        label=label, value=_fmt(f), lo=_fmt(lo), hi=_fmt(hi))
     return None
@@ -533,9 +692,11 @@ def check_joint(jp: JointParam, v, joint_idx: int = 0) -> str | None:
     """
     label = f"J{joint_idx + 1}.{jp.key}"
     hi = jp.hi
+    if jp.hi_by_joint and 0 <= joint_idx < len(jp.hi_by_joint):
+        hi = jp.hi_by_joint[joint_idx]
     if jp.key == "tau_max" and 0 <= joint_idx < len(TAU_HARD_MAX):
         hi = min(hi, TAU_HARD_MAX[joint_idx])
-    err = check_value(jp.lo, hi, v, label=label)
+    err = check_value(jp.lo, hi, v, integer=jp.integer, label=label)
     if err:
         return err
     if jp.kind == "vec" and jp.item in (9, 10, 11):
@@ -565,7 +726,9 @@ SCALAR_KEYS = {"fric_db", "wall_margin", "friction_slew", "payload_mass",
                # [段② 零重力] + [段③ §6.2]
                # [1.12.0] drag_gain 已移到 JOINT_PARAMS (0x26 item16)
                "drag_db",
-               "wall_fw_kd", "hold_kp_gain"}
+               "wall_fw_kd", "hold_kp_gain",
+               # [1.14.3] 全局安全/通信参数 (0x28 item32..34)
+               "watchdog_timeout_s", "fb_stale_s", "status_rate_hz"}
 ARRAY_KEYS = {"payload_com", "gravity"}
 
 
@@ -607,7 +770,9 @@ def normalize_snapshot(raw) -> dict:
             #   拿它回导时其余项必然缺键。缺项 = 不下发, 不是文件损坏。
             if v is None:
                 continue
-            err = check_value(p.lo, p.hi, v, label=f"J{i + 1}.{p.key}")
+            # 用 check_joint 而不是 check_value: tau_max 的型号峰值、jf_vel_max 的
+            # 逐关节 speed_hw_max、拍数项的整数约束都在那里。
+            err = check_joint(p, v, joint_idx=i)
             if err:
                 raise ValueError(err)
         rel = check_joint_limits_relation(jd)
@@ -623,7 +788,8 @@ def normalize_snapshot(raw) -> dict:
         gp = GLOBAL_BY_KEY[key]
         if key not in gr:            # 缺项 = 本板不支持 / 文件只含支持项 (见上)
             continue
-        err = check_value(gp.lo, gp.hi, gr[key], label=f"global.{key}")
+        err = check_value(gp.lo, gp.hi, gr[key], choices=gp.choices,
+                          label=f"global.{key}")
         if err:
             raise ValueError(err)
         glob[key] = float(gr[key])

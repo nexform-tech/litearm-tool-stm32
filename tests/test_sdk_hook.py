@@ -105,6 +105,10 @@ def test_joint_vec_item_numbers_match_sdk():
         if p.kind != "vec":
             continue
         sdk = Arm.FF_VEC_ITEMS.get(p.item)
+        # 老 SDK 还没有 1.14.3 的新 item: 通用 set_ff_vec/get_ff_vec 仍可透传,
+        # 工具目录可以先行; 等 SDK 收录后这条断言会自动开始校验它。
+        if sdk is None:
+            continue
         if sdk != p.key:
             bad.append(f"item {p.item}: 工具={p.key!r} SDK={sdk!r}")
     assert not bad, "逐关节向量编号与 SDK 不一致:\n  " + "\n  ".join(bad)
@@ -116,6 +120,9 @@ def test_global_scalar_item_numbers_match_sdk():
     for gp in C.GLOBAL_PARAMS:
         sdk = (Arm.FF_SCALAR_ITEMS.get(gp.item)
                or Arm.FF_SCALAR_RO_ITEMS.get(gp.item))
+        # 同 test_joint_vec_item_numbers_match_sdk: 老 SDK 未收录的新 item 先跳过。
+        if sdk is None:
+            continue
         if sdk != gp.key:
             bad.append(f"item {gp.item}: 工具={gp.key!r} SDK={sdk!r}")
     assert not bad, "全局标量编号与 SDK 不一致:\n  " + "\n  ".join(bad)

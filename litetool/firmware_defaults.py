@@ -29,6 +29,22 @@ _JOINT_FIELDS = {
     "friction_v": "friction_v", "friction_fc0": "friction_fc0", "friction_fc1": "friction_fc1",
     "drag_gain": "drag_gain",
     "kd_extra": "kd_extra",
+    # [1.14.3] 0x26 item17..31
+    "temp_warning_c": "temp_warning_c",
+    "temp_warning_cycles": "temp_warning_cycles",
+    "fb_stable_frames": "fb_stable_frames",
+    "pos_margin_rad": "pos_margin_rad",
+    "pos_recover_band_rad": "pos_recover_band_rad",
+    "overspeed_factor": "overspeed_factor",
+    "pos_debounce_cycles": "pos_debounce_cycles",
+    "overspeed_debounce_cycles": "overspeed_debounce_cycles",
+    "follow_debounce_cycles": "follow_debounce_cycles",
+    "motor_err_debounce_cycles": "motor_err_debounce_cycles",
+    "hold_kp_scale": "hold_kp_scale",
+    "hold_kd_scale": "hold_kd_scale",
+    "zg_drag_kd": "zg_drag_kd",
+    "following_error": "following_error",
+    "jf_vel_max": "jf_vel_max",
 }
 
 #: 全局标量字段 (preset 键 -> defaults.c 的 `.字段=`)
@@ -37,6 +53,10 @@ _GLOBAL_FIELDS = {
     "payload_mass": "payload_mass", "fric_v2_eps": "fric_v2_eps",
     "drag_db": "drag_db",
     "wall_fw_kd": "wall_fw_kd", "hold_kp_gain": "hold_kp_gain",
+    # [1.14.3] 0x28 item32..34
+    "watchdog_timeout_s": "watchdog_timeout_s",
+    "fb_stale_s": "fb_stale_s",
+    "status_rate_hz": "status_rate_hz",
 }
 
 #: 全局逐关节数组 (preset 关节键 -> dyn 块数组名)

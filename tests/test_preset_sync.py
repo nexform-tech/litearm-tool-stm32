@@ -25,12 +25,21 @@ JOINT_KEYS = ["kp", "kd", "tau_max", "q_min", "q_max", "friction", "ki", "i_max"
               # [v10] zg_kp/zg_kd/zg_damping 已删除
               # [1.12.0] drag_gain 改为逐关节 (0x26 item16)
               "drag_gain",
-              "kd_extra"]
+              "kd_extra",
+              # [1.14.3] 0x26 item17..31
+              "temp_warning_c", "temp_warning_cycles", "fb_stable_frames",
+              "pos_margin_rad", "pos_recover_band_rad", "overspeed_factor",
+              "pos_debounce_cycles", "overspeed_debounce_cycles",
+              "follow_debounce_cycles", "motor_err_debounce_cycles",
+              "hold_kp_scale", "hold_kd_scale", "zg_drag_kd",
+              "following_error", "jf_vel_max"]
 #: 全局必须一致的键 (ff_mask 除外: se1 预设故意只开 master+friction)
 GLOBAL_KEYS = ["wall_margin", "fric_db", "friction_slew", "payload_mass", "fric_v2_eps",
                # [v10] drag_kd_margin/zg_vel_thr/zg_engage_* 已删除
                # [1.12.0] drag_gain 改为逐关节, 不再在 global
                "drag_db", "wall_fw_kd", "hold_kp_gain",
+               # [1.14.3] 0x28 item32..34
+               "watchdog_timeout_s", "fb_stale_s", "status_rate_hz",
                "gravity", "payload_com", "friction_model"]
 
 

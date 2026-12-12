@@ -113,8 +113,8 @@ whether the UI is actually wired to it).
 | `describe` / `describe_fault` / `describe_exc` | Faults page / log: error code → title + cause + action; unregistered codes are never blank |
 | `zero_g` / `zero_g_start` / `zero_g_stop` / `zero_g_active` / `zero_g_error` | Zero-G page (buttons follow the **actual** state; a broken keep-alive shows its reason) |
 | `set_ff_mask` / `get_ff_mask` / `ff_preset` | Parameters page ff_mask checkbox group |
-| `set_ff_vec` / `get_ff_vec` | Parameters page per-joint vectors (1.12.3: 1..11, 15, 16; 12..14 removed) |
-| `set_ff_scalar` / `get_ff_scalar` | Parameters page global scalars (1.12.3: 1..8, 11, 17, 18; 10 and 12..16 removed) |
+| `set_ff_vec` / `get_ff_vec` | Parameters page per-joint vectors (1.14.3: 1..11, 15..31; 12..14 removed) |
+| `set_ff_scalar` / `get_ff_scalar` | Parameters page global scalars (1.14.3: 1..8, 11, 17, 18, 32..34; 10 and 12..16 removed) |
 | `set_gravity_scale` / `set_inertia_scale` | Parameters page `gravity_scale` / `inertia_scale` vectors (named wrappers over the same 0x26 items 7/8) |
 | `set_payload` / `set_gravity_vector` | Parameters page `payload_mass` / `payload_com` / `gravity` scalars (0x28 items 4/5/6) |
 | `save_params` | Parameters page [Persist to flash] (confirmation; the arm must be disabled) |
@@ -470,18 +470,20 @@ The read commands `0x24` / `0x2B` / `0x2C` require firmware 1.5.x (parameter rea
 | Area | Write | Read | Notes |
 | --- | --- | --- | --- |
 | Joint control / limits | `0x22` kp/kd/tau_max, `0x23` q_min/q_max | `0x24` | Per joint |
-| Per-joint vectors | `0x26` items 1..11 + 15/16 | `0x2B` | One 7-value group at a time; 12..14 removed in 1.11.0; 16=drag_gain (1.12.0) |
-| Global scalars | `0x28` items 1..8 + 11 + 17,18 | `0x2C` | Includes payload_mass/gravity/friction_model/drag_db/hold_kp_gain; item 10 removed in 1.12.0 |
+| Per-joint vectors | `0x26` items 1..11 + 15..31 | `0x2B` | One 7-value group at a time; 12..14 removed in 1.11.0; 16=drag_gain (1.12.0); 17..31=1.14.3 safety/limits |
+| Global scalars | `0x28` items 1..8 + 11 + 17,18 + 32..34 | `0x2C` | Includes payload_mass/gravity/friction_model/drag_db/hold_kp_gain; item 10 removed in 1.12.0; 32..34=1.14.3 watchdog/fb_stale/status_rate |
 | ff_mask | `0x27` u32 | `0x2C` item 9 | Checkbox group |
 | Factory reset | `0x36` param_reset (requires disabled) | — | Confirmation |
 | Persist | `0x25` param_save (requires disabled) | — | Confirmation |
 
-⚠ **Exact 1.12.3 item sets** (the tool displays what the board actually supports; it does not
+⚠ **Exact 1.14.3 item sets** (the tool displays what the board actually supports; it does not
 guess from a local whitelist):
 
-- `0x26`: **1..11, 15, 16** (12..14 removed)
-- `0x28`: **1..8, 11, 17, 18** (item 9 is reserved for reading `ff_mask` via `0x2C`; 10 and 12..16 removed)
-- `0x2B` / `0x2C` read paths use the same sets as their write counterparts
+- `0x26`: **1..11, 15..31** (12..14 removed)
+- `0x28`: **1..8, 11, 17, 18, 32..34** (item 9 is reserved for reading `ff_mask` via `0x2C`; 10 and 12..16 removed)
+- `0x2B` matches `0x26`; `0x2C` matches `0x28` (`0x2C` items 19..31 are explicitly rejected)
+- 1.14.3 adds per-joint temperature/feedback/position/overspeed/tracking/hold/drag/follow-speed
+  parameters (17..31) and arm-wide watchdog/fb_stale/status_rate (32..34).
 
 Usage:
 

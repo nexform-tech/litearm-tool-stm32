@@ -49,7 +49,7 @@ SYMPTOM_TABLE = [
     ("Chatter / whine / high-frequency vibration", "kp↓, kd↑ (≤5)", "jerk/acc are compile-time constants; for the read-only hint see the comments in defaults.c"),
     ("Overshoot / recoil at target", "kd↑ (≤5)", "there are also S-curve constants in defaults.c (compile-time)"),
     ("τ always pinned at ±tau_max (saturation)", "lower the velocity envelope / reduce the load; do not add kp", "saturation = insufficient torque budget, not insufficient stiffness"),
-    ("Tracking-error FAULT triggered", "lower speed_limit / vel_max", "the tracking-error limit lives in the firmware (0.25~0.35 rad depending on the axis)"),
+    ("Tracking-error FAULT triggered", "lower speed_limit / vel_max", "the tracking-error limit lives in the firmware (per-axis 0x26 item30 since 1.14.3; the 2.0 default is a measurement placeholder)"),
     ("Reference for feel testing", "toggle friction_model 0/1, switch ff_mask bits", "see the ff_mask bit legend below"),
 ]
 

@@ -50,6 +50,7 @@ GUI 主线程 ──submit(fn)──▶ 任务队列 ──▶ SdkWorker 线程 
 | | **零重力** | 拖动示教（保活由 SDK 后台线程维持，本工具不发心跳帧） |
 | | **夹爪** | LiteGrip（仅 Linux）：连接 / 使能 / 张开 / 闭合 / 抓取 / 零力矩停止 / 遥测 / 标定 / 写零 |
 | 参数 | **参数表** | 关节级参数与 0x26/0x27/0x28 前馈族：读回 / 编辑下发 / ff_mask / 批量导入导出 / 固化 Flash / 恢复出厂 |
+| | **运动限制** | 逐关节 `speed_limit/vel_max/acc_max/jerk`（0x0D/0x0E，RAM-only；重启回固件默认） |
 | | **调参指南** | 公式与符号映射、读前须知、"症状→建议参数"速查、可展开逐参数详解 |
 | | **诊断** | `KIN_BENCH` 自检、启动复位原因、链路计数（CRC / 队满 / CAN 失败 / 控制拍超预算）、错误码文案、诊断包 |
 | | **授权** | 读设备授权记录（UID / 状态 / 客户号 / 签发日）；未激活设备可在线提交注册信息激活（`0x2F` / `0x3F`） |
@@ -101,13 +102,14 @@ SDK 侧是否还在；`tests/test_pages_sdk.py` 会盯住 UI 是否真的接到�
 | `describe` / `describe_fault` / `describe_exc` | 故障页 / 日志：错误码 → 标题 + 原因 + 处置；未登记码不空白 |
 | `zero_g` / `zero_g_start` / `zero_g_stop` / `zero_g_active` / `zero_g_error` | 零重力页（按钮跟**实际**状态走，保活中断会显示原因） |
 | `set_ff_mask` / `get_ff_mask` / `ff_preset` | 参数表页 ff_mask 复选框组 |
-| `set_ff_vec` / `get_ff_vec` | 参数表页逐关节向量（1.12.3：1..11、15、16；12..14 已删） |
-| `set_ff_scalar` / `get_ff_scalar` | 参数表页全局标量（1.12.3：1..8、11、17、18；10 与 12..16 已删） |
+| `set_ff_vec` / `get_ff_vec` | 参数表页逐关节向量（1.14.3：1..11、15..31；12..14 已删） |
+| `set_ff_scalar` / `get_ff_scalar` | 参数表页全局标量（1.14.3：1..8、11、17、18、32..34；10 与 12..16 已删） |
 | `set_gravity_scale` / `set_inertia_scale` | 参数表页 `gravity_scale` / `inertia_scale` 向量（同一写口 0x26 item 7/8 的具名封装） |
 | `set_payload` / `set_gravity_vector` | 参数表页 `payload_mass`/`payload_com`/`gravity` 标量（0x28 item 4/5/6） |
 | `save_params` | 参数表页 [固化到 Flash]（二次确认，须先失能） |
 | `params.get_joint_param` / `all_joint_params` | 参数表页 [刷新当前] |
 | `params.set_joint_param` / `set_joint_limits` | 参数表页逐关节下发（限位写成组整发） |
+| `params.set_joint_motion` / `get_joint_motion` | 运动限制页逐关节 speed/vel/acc/jerk（0x0D/0x0E，RAM-only） |
 | `params.reset_factory` | 参数表页 [恢复出厂] |
 | `license` / `activate` | 授权页（读 UID/状态；未激活时在线提交注册信息并回读确认） |
 | `enter_dfu` | 固件升级页（失能 → 进 ROM bootloader；DfuSe 引擎在 `litetool/dfu/`，不在 SDK 里） |
@@ -426,17 +428,19 @@ python3 -m pytest          # 689 passed（全部离线，无需硬件）
 | 区 | 写口 | 读口 | 说明 |
 | --- | --- | --- | --- |
 | 关节控制/限位 | `0x22` kp/kd/tau_max、`0x23` q_min/q_max | `0x24` | 逐关节 |
-| 逐关节向量 | `0x26` item 1..11 + 15/16 | `0x2B` | 一次一整组（7 值）；12..14 已随 1.11.0 删除；16=drag_gain（1.12.0） |
-| 全局标量 | `0x28` item 1..8 + 11 + 17,18 | `0x2C` | 含 payload_mass/gravity/friction_model/drag_db/hold_kp_gain；item10 已于 1.12.0 删除 |
+| 逐关节向量 | `0x26` item 1..11 + 15..31 | `0x2B` | 一次一整组（7 值）；12..14 已随 1.11.0 删除；16=drag_gain（1.12.0）；17..31=1.14.3 安全/限制 |
+| 全局标量 | `0x28` item 1..8 + 11 + 17,18 + 32..34 | `0x2C` | 含 payload_mass/gravity/friction_model/drag_db/hold_kp_gain；item10 已于 1.12.0 删除；32..34=1.14.3 watchdog/fb_stale/status_rate |
 | ff_mask | `0x27` u32 | `0x2C` item 9 | 复选框组 |
 | 出厂复位 | `0x36` param_reset（须失能） | — | 二次确认 |
 | 固化 | `0x25` param_save（须失能） | — | 二次确认 |
 
-⚠ **1.12.3 的精确合法集**（工具按板子实测能力显示，不靠本地白名单猜）：
+⚠ **1.14.3 的精确合法集**（工具按板子实测能力显示，不靠本地白名单猜）：
 
-- `0x26`：**1..11、15、16**（12..14 已删）
-- `0x28`：**1..8、11、17、18**（item 9 保留给 `0x2C` 读 `ff_mask`；10 与 12..16 已删）
-- `0x2B` / `0x2C` 读口与写口同集合
+- `0x26`：**1..11、15..31**（12..14 已删）
+- `0x28`：**1..8、11、17、18、32..34**（item 9 保留给 `0x2C` 读 `ff_mask`；10 与 12..16 已删）
+- `0x2B` 与 `0x26` 同集合；`0x2C` 与 `0x28` 同集合（`0x2C` 的 19..31 显式拒绝）
+- 1.14.3 新增：逐关节温度/反馈/位置/超速/跟随/持位/拖动/跟随速度参数（17..31），
+  以及全局 watchdog/fb_stale/status_rate（32..34）。
 
 用法：
 

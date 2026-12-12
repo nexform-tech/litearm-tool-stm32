@@ -108,9 +108,9 @@ def test_send_global_sends_ff_mask_exactly_once():
     masks = [c for c in arm.calls if c[0] == "set_ff_mask"]
     scalars = [c for c in arm.calls if c[0] == "set_ff_scalar"]
     assert len(masks) == 1
-    # [1.12.0] drag_gain 移出 global: 14 个循环叶 (8 标量 + payload_com×3
-    #          + gravity×3) + friction_model = 15
-    assert len(scalars) == 15
+    # [1.12.0] drag_gain 移出 global; [1.14.3] +watchdog/fb_stale/status_rate:
+    #   11 个标量 + payload_com×3 + gravity×3 + friction_model = 18
+    assert len(scalars) == 18
     assert all(leaf_ok.values()) and model_ok and mask_ok
 
 

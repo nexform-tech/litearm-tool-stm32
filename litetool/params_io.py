@@ -60,6 +60,18 @@ def set_joint_param(arm, idx: int, kp: float, kd: float, tau_max: float) -> Resu
     return _call(lambda: arm.params.set_joint_param(idx, kp, kd, tau_max))
 
 
+def set_joint_motion(arm, idx: int, speed_limit: float, vel_max: float,
+                     acc_max: float, jerk: float) -> Result:
+    """0x0D 逐关节运动限制 (**RAM-only**; 重启回固件默认)。
+
+    固件校验 (1.14.3 起): speed<=vel<=speed_hw_max
+    (6.283/6.283/5.864/5.864/20.944×3), acc<=1000, jerk<=10000; 任一非法回
+    ERR{0x0D,0x02} 且一个字段都不改 (原子)。
+    """
+    return _call(lambda: arm.params.set_joint_motion(
+        idx, speed_limit, vel_max, acc_max, jerk))
+
+
 def set_joint_limits(arm, idx: int, q_min: float, q_max: float) -> Result:
     return _call(lambda: arm.params.set_joint_limits(idx, q_min, q_max))
 
@@ -107,10 +119,11 @@ def _all_joint_keys() -> List[str]:
         [p.key for p in C.JOINT_PARAMS if p.kind == "vec"]
 
 
-#: 探测上界 —— 固件当前 vec 1..15 / scalar 1..18。留余量, 固件扩容后不必同步改这里。
-#: 不支持的 item 固件**立即**回 ERR{cmd,0x02} (不是静默丢弃), 所以多探几项只是一串
-#: 快往返, 不会按超时计。
-PROBE_MAX_ITEM = 32
+#: 探测上界 —— 固件 1.14.3: vec 1..31 (合法集 1..11、15..31) /
+#: scalar 1..34 (合法集 1..9、11、17、18、32..34)。留少量余量, 固件扩容后不必
+#: 同步改这里。不支持的 item 固件**立即**回 ERR{cmd,0x02} (不是静默丢弃),
+#: 所以多探几项只是一串快往返, 不会按超时计。
+PROBE_MAX_ITEM = 34
 
 
 def _is_unsupported(e: BaseException) -> bool:

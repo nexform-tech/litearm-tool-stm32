@@ -609,7 +609,7 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
                                                         'plan.\n'
                                                         'Takes a bypass path and is not queued behind '
                                                         'in-flight commands.',
- '点动（按住连续趋近，松手受控停止）': 'Jog (hold to move continuously, release for controlled stop)',
+ '点动（点一下走完一步，按住连续走步；[停止点动] 立即停止）': 'Jog (one click completes one step; hold to keep stepping; [Stop jog] stops immediately)',
  '下发 movep': 'Send movep',
  '关节空间插值到目标位姿；不是直线，不需要笛卡尔规划。': 'Joint-space interpolation to the target pose; not a straight line and needs '
                                'no Cartesian planning.',
@@ -629,13 +629,50 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '目标位姿（movel / movep 与 ik 共用这组数值）': 'Target pose (movel / movep and ik share these values)',
  '⚠ 运动按输入框里的位姿下发 —— 下发前请核对数值。': '⚠ Motion is sent using the pose in the input fields — verify the values '
                                 'before sending.',
- '⚠ 点动与 movel 需要固件编入笛卡尔规划；固件不支持时按钮保持灰色。每一段都从实测 TCP 重新起步，段间会停一下。': '⚠ Jog and movel require Cartesian '
-                                                                  'planning compiled into the firmware; the '
-                                                                  'buttons stay grayed out if unsupported. '
-                                                                  'Each segment restarts from the measured '
-                                                                  'TCP, so there is a brief pause between '
-                                                                  'segments.',
- '运动速度统一由整机页的全局速度控制。move_p：固件后台 IK → S 曲线 → 按 TCP 到位判定。move_l：固件笛卡尔直线规划（需 LITEARM_CART_PLAN）。ik：只求解不动臂；种子恒为**模型 7 轴**（与关节数解耦）。': 'Every motion uses the Machine page global speed. move_p: firmware background IK → S-curve → TCP-based arrival check. move_l: firmware Cartesian straight-line planning (requires LITEARM_CART_PLAN). ik: solve only without moving the arm; the seed is always the **model\'s 7 axes** (decoupled from joint count).',
+ '⚠ 点动与 movel 需要固件编入笛卡尔规划；固件不支持时按钮保持灰色。每一段都从实测 TCP 重新起步，段间会停一下。松手只停止续步，不取消已经下发的一步；要立即停下请点 [停止点动]。': '⚠ Jog and movel require Cartesian '
+                                                                                                                      'planning compiled into the firmware; the '
+                                                                                                                      'buttons stay grayed out if unsupported. '
+                                                                                                                      'Each segment restarts from the measured '
+                                                                                                                      'TCP, so there is a brief pause between '
+                                                                                                                      'segments. Releasing only stops further '
+                                                                                                                      'steps; the step already sent completes. '
+                                                                                                                      'Click [Stop jog] to stop immediately.',
+ 'move_p：固件后台 IK → S 曲线 → 按 TCP 到位判定。move_l：固件笛卡尔直线规划（需 LITEARM_CART_PLAN）。ik：只求解不动臂；种子恒为**模型 7 轴**（与关节数解耦）。': 'move_p: '
+                                                                                                               'firmware '
+                                                                                                               'background '
+                                                                                                               'IK '
+                                                                                                               '→ '
+                                                                                                               'S-curve '
+                                                                                                               '→ '
+                                                                                                               'TCP-based '
+                                                                                                               'arrival '
+                                                                                                               'check. '
+                                                                                                               'move_l: '
+                                                                                                               'firmware '
+                                                                                                               'Cartesian '
+                                                                                                               'straight-line '
+                                                                                                               'planning '
+                                                                                                               '(requires '
+                                                                                                               'LITEARM_CART_PLAN). '
+                                                                                                               'ik: '
+                                                                                                               'solve '
+                                                                                                               'only '
+                                                                                                               'without '
+                                                                                                               'moving '
+                                                                                                               'the '
+                                                                                                               'arm; '
+                                                                                                               'the '
+                                                                                                               'seed '
+                                                                                                               'is '
+                                                                                                               'always '
+                                                                                                               'the '
+                                                                                                               "**model's "
+                                                                                                               '7 '
+                                                                                                               'axes** '
+                                                                                                               '(decoupled '
+                                                                                                               'from '
+                                                                                                               'joint '
+                                                                                                               'count).',
  '点动 {button} …': 'Jog {button} …',
  '受控停止…': 'Controlled stop…',
  '失败：{msg}': 'Failed: {msg}',
@@ -663,6 +700,8 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
                                                'uplink) — jog/movel are disabled; please reconnect or check '
                                                'the link',
  '点动不可用：未连接/未解锁/固件不支持': 'Jog unavailable: not connected / motion not unlocked / firmware unsupported',
+ '正在完成当前步 —— 可点 [停止点动] 立即停止': 'Finishing the current step — click [Stop jog] to stop immediately',
+ '完成当前步…': 'Finishing the current step…',
  '忙：等当前命令结束再点动': 'Busy: wait for the current command to finish before jogging',
  '点动未下发（运动未解锁/未连接）': 'Jog not sent (motion not unlocked / not connected)',
  '已停止': 'Stopped',
@@ -670,6 +709,7 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
                                                  '(LITEARM_CART_PLAN) — jog/movel unavailable',
  '未连接 —— 点动/movel 需要先连接设备': 'Not connected — jog/movel require a device connection first',
  '点动失败：{err}': 'Jog failed: {err}',
+ '点动失败（臂未移动）：{err} —— 尝试更小的步长': 'Jog failed (arm did not move): {err} — try a smaller step',
  '完成': 'Done',
  '运动已锁定 — 请勾选顶栏的「我已确认机械臂周围无障碍、急停可及」': 'Motion locked — tick “I have confirmed there are no obstacles around '
                                       'the robot arm and the emergency stop is within reach” in the top bar',

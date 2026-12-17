@@ -690,17 +690,29 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  'KIN_BENCH 原文（含逐项计时与 LINK 诊断行）会显示在这里': 'The raw KIN_BENCH output (including per-item timings and the LINK '
                                         'diagnostics line) will appear here',
  'KIN_BENCH 回执原文': 'Raw KIN_BENCH response',
- 'CRC/队满/CAN 失败来自固件侧计数器（KIN_BENCH 回执里的 LINK 行）；丢帧是上位机按 seq 差分算的接收侧数字。': 'CRC/FIFO-full/CAN failures come '
+ 'CRC/队满/CAN 失败来自固件侧计数器（KIN_BENCH 回执里的 LINK 行）；丢帧是上位机按 seq 差分算的接收侧数字。1.14.4 新增 rq/rpy/rdrop/raa4/cmu 与逐轴 rxs0..6（未收到时显示 —）。': 'CRC/FIFO-full/CAN failures come '
                                                                         'from firmware-side counters (the '
                                                                         'LINK line in the KIN_BENCH '
                                                                         'response); dropped frames are '
                                                                         'host-side receive figures computed '
-                                                                        'from seq differences.',
+                                                                        'from seq differences. '
+                                                                        '1.14.4 adds rq/rpy/rdrop/raa4/cmu '
+                                                                        'and per-axis rxs0..6 (shown as — '
+                                                                        'when absent).',
  '固件累计 CRC 坏帧': 'Firmware cumulative CRC bad frames',
  '应答 FIFO 队满丢弃': 'Response FIFO full drops',
  'CAN 发送失败': 'CAN transmit failures',
  '控制拍峰值 (kcycle)': 'Control cycle peak (kcycle)',
  '控制拍超预算次数': 'Control cycles over budget',
+ '寄存器请求 rq': 'Register requests rq',
+ '合法回执 rpy': 'Valid replies rpy',
+ '结构拒收 rdrop': 'Structure rejects rdrop',
+ '4B 0xAA 应答 raa4': '4B 0xAA save ACKs raa4',
+ 'CMODE 未回读 cmu': 'CMODE unseen cmu',
+ 'CMODE MIT 位图': 'CMODE MIT bitmask',
+ 'CMODE 补写 cmb': 'CMODE rewrites cmb',
+ '非 8B 坏帧 rxlen': 'Non-8B frames rxlen',
+ '逐轴状态帧 rxs0..6': 'Per-axis status frames rxs0..6',
  '上位机接收侧丢帧': 'Host-side dropped frames',
  '状态帧率 (Hz)': 'Status frame rate (Hz)',
  '固件版本': 'Firmware version',

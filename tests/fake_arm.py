@@ -603,7 +603,10 @@ class _FakeDiag:
         self._arm.calls.append(("kin_bench", None))
         self._arm._maybe_raise()
         return _msg(parse_kin_bench(
-            "LOOP14000 \nLINK crc=0 rfd=1 txf=0 ovr=2 loop_k=13\n"))
+            "LOOP14000 \n"
+            "LINK rq=14 rpy=13 rdrop=0 raa4=7 cmu=0 crc=0 rfd=1 txf=0 ovr=2 "
+            "loop_k=13 cmode=127 cmb=0 rxlen=0\n"
+            "LINKS rxs0=101 rxs1=102 rxs2=103 rxs3=104 rxs4=105 rxs5=106 rxs6=107 \n"))
 
 
 def wait_for(pred, timeout: float = 3.0, interval: float = 0.005) -> bool:

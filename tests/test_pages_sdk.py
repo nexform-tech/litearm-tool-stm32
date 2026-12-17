@@ -331,7 +331,18 @@ def test_kin_bench_parsed_into_diag_page(win):
     assert pump(app, lambda: calls_of(arm, "kin_bench"))
     assert pump(app, lambda: w.pages["diag"].vals["reply_dropped"].text() == "1")
     assert w.pages["diag"].vals["loop_overruns"].text() == "2"
+    assert w.pages["diag"].vals["reg_req"].text() == "14"
+    assert w.pages["diag"].vals["reg_reply"].text() == "13"
+    assert w.pages["diag"].vals["struct_reject"].text() == "0"
+    assert w.pages["diag"].vals["save_ack4"].text() == "7"
+    assert w.pages["diag"].vals["cmode_unseen"].text() == "0"
+    assert w.pages["diag"].vals["cmode_mask"].text() == "0x7F"
+    assert w.pages["diag"].vals["cmode_heal"].text() == "0"
+    assert w.pages["diag"].vals["bad_len"].text() == "0"
+    assert w.pages["diag"].vals["rxs_axes"].text() == \
+        "J1:101 J2:102 J3:103 J4:104 J5:105 J6:106 J7:107"
     assert "LOOP14000" in w.pages["diag"].raw.toPlainText()
+    assert "LINKS rxs0=101" in w.pages["diag"].raw.toPlainText()
 
 
 # ---------------------------------------------------------------- 参数页

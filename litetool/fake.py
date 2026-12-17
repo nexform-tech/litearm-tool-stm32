@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Any, Callable
 
 
-def build_fake_arm_factory(*, n: int = 7, fw: str = "Litearm1.12.3-7J") -> Callable[[Any], Any]:
+def build_fake_arm_factory(*, n: int = 7, fw: str = "Litearm1.14.4-7J") -> Callable[[Any], Any]:
     """返回 `SdkWorker(arm_factory=...)` 需要的工厂。
 
     每次 `open()` 新建一条 `FakeTransport`，所以断开再连不会复用上一条已关闭的

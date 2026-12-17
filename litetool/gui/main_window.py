@@ -26,6 +26,7 @@ from litetool import i18n
 from litetool import obs
 from litetool import pose_math
 from litetool.diagnostics import build_diag_package, save_diag_package
+from litetool.kin_bench import read_kin_bench
 from litetool import ports as ports_mod
 from litetool.gui import i18n_ui
 from litetool.gui.bridge import GuiBridge
@@ -1485,7 +1486,7 @@ class MainWindow(QMainWindow):
                 self._log(i18n.tr("[OK] KIN_BENCH 完成"))
             else:
                 self.pages["diag"].set_bench_error(str(res.error))
-        self._submit("KIN_BENCH", lambda arm: arm.diag.kin_bench().value, done)
+        self._submit("KIN_BENCH", lambda arm: read_kin_bench(arm).value, done)
 
     # ================= 窗口 =================
     def activate(self):

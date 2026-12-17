@@ -58,7 +58,7 @@ three navigation groups on the left + a collapsible log at the bottom.
 | Tuning | **Parameters** | Joint parameters and the 0x26/0x27/0x28 feed-forward family: read back / edit and send / ff_mask / batch import-export / persist to flash / factory reset |
 | | **Motion limits** | Per-joint `speed_limit / vel_max / acc_max / jerk` (`0x0D/0x0E`, RAM-only; reboot restores firmware defaults) |
 | | **Tuning guide** | Formulas and symbol mapping, read-before-you-start notes, symptom→parameter quick table, expandable per-parameter details |
-| | **Diagnostics** | `KIN_BENCH` self-test, reset reason, link counters (CRC / queue full / CAN failures / control-tick overruns), error-code text, diagnostics bundle |
+| | **Diagnostics** | `KIN_BENCH` self-test, reset reason, link counters (CRC / queue full / CAN failures / control-tick overruns / 1.14.4 health accounting rq/rpy/rdrop/raa4/cmu and per-axis rxs0..6), error-code text, diagnostics bundle |
 | | **Activation** | Read the device license record (UID / state / customer id / issue date); online registration to activate an unactivated arm (`0x2F` / `0x3F`) |
 | | **Firmware upgrade** | USB DFU (`0483:DF11`): pick and inspect an image (version / size / address range / SHA / holes), disarm and enter the ROM bootloader — or start from a board already sitting in it — flash with read-back verification, progress / cancel / result |
 | | **Settings** | Interface language: follow the system / 简体中文 / English; applies immediately without restart and is remembered per machine |
@@ -126,7 +126,7 @@ whether the UI is actually wired to it).
 | `enter_dfu` | Firmware upgrade page (disarm → enter the ROM bootloader; the DfuSe engine lives in `litetool/dfu/`, not in the SDK) |
 | `log.start` / `stop` / `reader` / `capture` / `dump` | Capture page |
 | `LogReader.total` / `wait_for` / `read_all` / `iter_chunks` / `samples` | Capture page progress / read-back preview / full capture |
-| `diag.kin_bench` | Diagnostics page [Run KIN_BENCH self-test] |
+| `diag.kin_bench` | Diagnostics page [Run KIN_BENCH self-test] (collects the 1.14.4 third `LINKS` frame; compatible with old SDK/firmware) |
 | `find_cdc_port` | Top-bar port drop-down (`litetool/ports.py` also lists every candidate; the onboard CDC port is always first) |
 
 ## Safety model (important)
@@ -241,7 +241,7 @@ python3 main.py --lang en            # this run in English (does not change the 
 The fake firmware must not be used to judge real motion or safety limits.
 
 After launch: choose the port in the top bar → connect → the firmware version appears in the top
-bar (for example `Litearm1.12.3-7J`). The connection checks the firmware naming convention
+bar (for example `Litearm1.14.4-7J`). The connection checks the firmware naming convention
 (minimum 1.5.0). The overview page refreshes from the 100 Hz stream; a 7-joint arm and a 1-joint
 bench are detected from the status-frame length.
 
@@ -443,7 +443,7 @@ python3 -m pytest          # 689 passed (all offline, no hardware required)
    - [ ] Joints page `move_mit`, single frame, single joint, small magnitude
 5. **Zero-G**: the arm can be hand-dragged after entering; the button and the status strip agree; after exit the joints return inside the soft limits; unplugging the cable shows "keep-alive lost" and resets the button
 6. **Capture**: set n=300 → [Start recording] → wait 1 s → [Progress] should show ~300 ticks → [Read back and preview] draws three curves → [Export raw bytes…] writes a file
-7. **Diagnostics**: [Run KIN_BENCH self-test] prints the raw text and counters (crc/rfd/txf, etc.)
+7. **Diagnostics**: [Run KIN_BENCH self-test] prints the raw text and counters (crc/rfd/txf, etc.; 1.14.4 also shows rq/rpy/rdrop/raa4/cmu, cmode/cmb, rxlen and per-axis rxs0..6)
 8. **Parameters**: see the next section
 9. **Faults page** (create a controlled fault per the acceptance plan): state-frame bit11=1 → the Faults page automatically shows the per-axis reason; clearing faults clears the reasons. Older firmware (no `0x51`) shows "reason unavailable", which does not mean "no fault".
 10. **Abnormal paths**:
@@ -553,6 +553,10 @@ YAML, and the UI). Values follow firmware `params.c` and `flash_store.c apply_lo
   available; `CMD_GET_FAULT 0x51` added (7J = 13 B). The tool queries once when bit11 is set. The
   1.12.2 161 B transitional layout is still parsed by the SDK. Older firmware has no `0x51`, so
   the reason shows "unavailable".
+- **1.14.4 (2026-12-17)**: the `KIN_BENCH` `LINK` line adds `rq/rpy/rdrop/raa4/cmu`, and a
+  third `LINKS rxs0..rxs6` frame is sent. The Diagnostics page shows these counters, and the tool
+  drains the third frame when the installed SDK still reads only two frames (old firmware times
+  out and returns the two-frame result unchanged).
 
 ## Known limits
 

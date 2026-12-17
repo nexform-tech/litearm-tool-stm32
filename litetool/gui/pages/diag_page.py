@@ -40,6 +40,15 @@ class DiagPage(QWidget):
                 ("can_tx_fail", "CAN 发送失败"),
                 ("loop_max_kcycle", "控制拍峰值 (kcycle)"),
                 ("loop_overruns", "控制拍超预算次数"),
+                ("reg_req", "寄存器请求 rq"),
+                ("reg_reply", "合法回执 rpy"),
+                ("struct_reject", "结构拒收 rdrop"),
+                ("save_ack4", "4B 0xAA 应答 raa4"),
+                ("cmode_unseen", "CMODE 未回读 cmu"),
+                ("cmode_mask", "CMODE MIT 位图"),
+                ("cmode_heal", "CMODE 补写 cmb"),
+                ("bad_len", "非 8B 坏帧 rxlen"),
+                ("rxs_axes", "逐轴状态帧 rxs0..6"),
                 ("drops", "上位机接收侧丢帧"),
                 ("fps", "状态帧率 (Hz)"),
                 ("firmware", "固件版本"),
@@ -47,12 +56,13 @@ class DiagPage(QWidget):
                 ("reset_reason", "上次启动原因"),
                 ("fault", "当前故障原因"))):
             grid.addWidget(static_label(label), r // 2, (r % 2) * 2)
-            lb = mono_label(150)
+            lb = mono_label(420 if key == "rxs_axes" else 150)
             self.vals[key] = lb
             grid.addWidget(lb, r // 2, (r % 2) * 2 + 1)
         g_num = group("链路与运行计数", grid,
                       note("CRC/队满/CAN 失败来自固件侧计数器（KIN_BENCH 回执里的 LINK 行）；"
-                           "丢帧是上位机按 seq 差分算的接收侧数字。"))
+                           "丢帧是上位机按 seq 差分算的接收侧数字。"
+                           "1.14.4 新增 rq/rpy/rdrop/raa4/cmu 与逐轴 rxs0..6（未收到时显示 —）。"))
 
         self.raw = QPlainTextEdit()
         self.raw.setReadOnly(True)
@@ -96,11 +106,28 @@ class DiagPage(QWidget):
     def set_bench(self, res):
         """res: `litearm.KinBenchResult`。"""
         self.raw.setPlainText(res.raw)
+        link = dict(getattr(res, "link", {}) or {})
+
+        def lv(key):
+            return str(link[key]) if key in link else "—"
+
+        cmode = link.get("cmode")
+        rxs = " ".join(f"J{i + 1}:{link[f'rxs{i}']}"
+                       for i in range(7) if f"rxs{i}" in link)
         for key, val in (("crc_errors", res.crc_errors),
                          ("reply_dropped", res.reply_dropped),
                          ("can_tx_fail", res.can_tx_fail),
                          ("loop_max_kcycle", res.loop_max_kcycle),
-                         ("loop_overruns", res.loop_overruns)):
+                         ("loop_overruns", res.loop_overruns),
+                         ("reg_req", lv("rq")),
+                         ("reg_reply", lv("rpy")),
+                         ("struct_reject", lv("rdrop")),
+                         ("save_ack4", lv("raa4")),
+                         ("cmode_unseen", lv("cmu")),
+                         ("cmode_mask", f"0x{int(cmode):02X}" if cmode is not None else "—"),
+                         ("cmode_heal", lv("cmb")),
+                         ("bad_len", lv("rxlen")),
+                         ("rxs_axes", rxs or "—")):
             self.vals[key].setText(str(val))
 
     def set_bench_error(self, msg):

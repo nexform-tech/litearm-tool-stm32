@@ -84,6 +84,23 @@ def _find_array(text: str, name: str) -> Optional[list]:
     return [_f(x.strip()) for x in m.group(1).split(",") if x.strip()]
 
 
+def _find_limits(text: str) -> Optional[list]:
+    """`.limits={q_max, dq_max, tau_max}`（defaults.c 的 MIT 量化 limits）。"""
+    m = re.search(r"\.limits\s*=\s*\{([^}]*)\}", text)
+    if not m:
+        return None
+    vals = [_f(x.strip()) for x in m.group(1).split(",") if x.strip()]
+    return vals if len(vals) == 3 else None
+
+
+def _find_c_array(text: str, name: str) -> Optional[list]:
+    """`static const float name[...] = { ... };`（params.c 的 24V 能力常量）。"""
+    m = re.search(rf"\b{re.escape(name)}\s*\[[^\]]*\]\s*=\s*\{{([^}}]*)\}}", text)
+    if not m:
+        return None
+    return [_f(x.strip()) for x in m.group(1).split(",") if x.strip()]
+
+
 def parse_limit_macros(text: str) -> dict:
     """`#define JL_QMIN_J1 (-2.809547f)` -> {'JL_QMIN_J1': -2.809547}"""
     out = {}
@@ -117,6 +134,9 @@ def parse_defaults_c(text: str, macros: Optional[dict] = None) -> dict:
             if m.group(1) not in macros:
                 raise ValueError(f"缺宏 {m.group(1)} (未提供 joint_limit_macros.h?)")
             j[axis] = macros[m.group(1)]
+        lim = _find_limits(blk)
+        if lim is not None:
+            j["_limits"] = lim
         joints.append(j)
 
     # --- 7J dyn 块 = **最后一个** `.dyn = { … }` (1J 台架块在最前, gs 全 0) ---
@@ -179,4 +199,20 @@ def load_firmware_defaults(fw_dir=None) -> dict:
             "未找到 litearm-stm32 固件仓 (用 LITEARM_FW_DIR 指定, 或置于同级目录)")
     pdir = root / "User" / "litearm" / "params"
     macros = parse_limit_macros((pdir / "joint_limit_macros.h").read_text("utf-8", errors="replace"))
-    return parse_defaults_c((pdir / "defaults.c").read_text("utf-8", errors="replace"), macros)
+    snap = parse_defaults_c((pdir / "defaults.c").read_text("utf-8", errors="replace"), macros)
+    limits = [j.pop("_limits", None) for j in snap["joints"]]
+    params_text = (pdir / "params.c").read_text("utf-8", errors="replace")
+    tau_peak = _find_c_array(params_text, "k_tau_peak")
+    speed_hw = _find_c_array(params_text, "k_speed_hw_max")
+    if (tau_peak is not None and speed_hw is not None
+            and len(tau_peak) == len(snap["joints"]) == len(speed_hw)
+            and all(lim is not None for lim in limits)):
+        snap["motor"] = {
+            "variant": "24V",
+            "tau_phys_max": tau_peak,
+            "speed_hw_max": speed_hw,
+            "mit_q_max": [lim[0] for lim in limits],
+            "mit_dq_max": [lim[1] for lim in limits],
+            "mit_tau_max": [lim[2] for lim in limits],
+        }
+    return snap

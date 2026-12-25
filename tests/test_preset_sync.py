@@ -71,6 +71,7 @@ def test_joints_match_firmware_defaults(fw_defaults, rel):
 
 
 @pytest.mark.parametrize("rel", ["presets/current_master_defaults.yaml",
+                                 "presets/48v.yaml",
                                  "templates/params_example.yaml"])
 def test_globals_match_firmware_defaults(fw_defaults, rel):
     snap = yaml.safe_load((REPO / rel).read_text("utf-8"))["global"]
@@ -89,6 +90,49 @@ def test_globals_match_firmware_defaults(fw_defaults, rel):
 def test_master_preset_ff_mask_matches_firmware(fw_defaults):
     snap = yaml.safe_load((REPO / "presets/current_master_defaults.yaml").read_text("utf-8"))
     assert snap["global"]["ff_mask"] == fw_defaults["global"]["ff_mask"]
+
+
+@pytest.mark.parametrize("rel", ["presets/current_master_defaults.yaml",
+                                 "presets/se1_friction.yaml"])
+def test_presets_motor_matches_firmware_defaults(fw_defaults, rel):
+    """24V 预设的 motor 段必须与固件 active caps 内置默认逐字段一致。"""
+    expect = fw_defaults["motor"]
+    snap = yaml.safe_load((REPO / rel).read_text("utf-8"))["motor"]
+    assert snap.get("variant") == expect["variant"] == "24V"
+    for key in ("tau_phys_max", "speed_hw_max", "mit_q_max",
+                "mit_dq_max", "mit_tau_max"):
+        assert len(snap[key]) == 7, key
+        assert all(_close(a, b) for a, b in zip(snap[key], expect[key])), \
+            f"{rel} motor.{key}: {snap[key]} != {expect[key]}"
+
+
+def test_48v_preset_motor_matches_builtin_variant():
+    from litetool import param_catalog as C
+
+    snap = yaml.safe_load((REPO / "presets/48v.yaml").read_text("utf-8"))["motor"]
+    expect = C.MOTOR_VARIANTS["48V"]
+    assert snap["variant"] == "48V"
+    for key in ("tau_phys_max", "speed_hw_max", "mit_q_max",
+                "mit_dq_max", "mit_tau_max"):
+        assert snap[key] == expect[key], key
+    # 实测 RID 不变量: mit_dq_max 必须覆盖 48V 空载最高转速
+    assert all(m >= s for m, s in zip(snap["mit_dq_max"], snap["speed_hw_max"]))
+
+
+def test_48v_preset_opens_all_caps_dependent_joint_limits(fw_defaults):
+    from litetool import param_catalog as C
+
+    doc = yaml.safe_load((REPO / "presets/48v.yaml").read_text("utf-8"))
+    caps = C.MOTOR_VARIANTS["48V"]
+    for i, (got, exp) in enumerate(zip(doc["joints"], fw_defaults["joints"])):
+        for k in JOINT_KEYS:
+            if k == "jf_vel_max":
+                continue
+            assert _close(got[k], exp[k]), f"J{i + 1}.{k}: {got[k]} != 固件 {exp[k]}"
+        vlim = min(caps["speed_hw_max"][i], caps["mit_dq_max"][i])
+        assert _close(got["jf_vel_max"], vlim), \
+            f"J{i + 1}.jf_vel_max={got['jf_vel_max']} != 48V 上限 {vlim}"
+    assert doc["motor"]["variant"] == "48V"
 
 
 def test_readme_kp_list_matches_firmware(fw_defaults):

@@ -25,8 +25,8 @@ from litetool.gui.prefs import UiPreferences                       # noqa: E402
 from tests.test_i18n_ui import _chinese, _visible_strings          # noqa: E402
 
 PAGES = ("overview", "scene", "capture", "log", "machine", "fault", "joint",
-         "cart", "zerog", "gripper", "params", "guide", "diag", "install",
-         "activation", "firmware", "settings")
+         "cart", "tcpvel", "zerog", "gripper", "params", "guide", "diag",
+         "install", "activation", "firmware", "settings")
 
 
 def _pump(app, pred, timeout=6.0, what=""):

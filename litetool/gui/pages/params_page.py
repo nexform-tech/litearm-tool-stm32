@@ -24,6 +24,7 @@ from PyQt5.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
 from litetool import hyy_config as HY
 from litetool import i18n
 from litetool import model_io as MIO
+from litetool import motor_io as MOIO
 from litetool import param_catalog as C
 from litetool import params_io as PIO
 from litetool.gui.i18n_ui import (TrButton, TrGroupBox, TrLabel, tr_header,
@@ -77,6 +78,7 @@ class ParamsPage(QWidget):
         #: 只用一个 None 会把"还没读过"与"固件无能力"混为一谈, 导致首次导入被误阻断。
         self._model_supported = None
         self._model_baseline = None     # read_model() 的结果 (dict) 或 None
+        self._motor_baseline = None     # 最近读回的 motor caps 段 (dict) 或 None
         self._pending_import = None     # 探测→对话框的两跳之间暂存 (path, snap, model, notes)
         self._build_ui()
         self._sig_refreshed.connect(self._on_refreshed)
@@ -329,10 +331,24 @@ class ParamsPage(QWidget):
         return "\n".join(x for x in (p.role_text(), p.hint_text(),
                                       p.detail_text()) if x)
 
+    def _row_range_text(self, p) -> str:
+        """行 tooltip 的范围文案: caps 相关项按当前 active caps 显示 (24V/48V)。"""
+        lim = self._motor_limits()
+        if lim:
+            if p.key == "jf_vel_max":
+                vals = [min(lim["speed_hw_max"][j], lim["mit_dq_max"][j])
+                        for j in range(C.NUM_JOINTS)]
+                return "[" + "/".join(f"{v:g}" for v in vals) + "] rad/s"
+            if p.key == "tau_max":
+                vals = [min(lim["tau_phys_max"][j], lim["mit_tau_max"][j])
+                        for j in range(C.NUM_JOINTS)]
+                return "[" + "/".join(f"{v:g}" for v in vals) + "] Nm"
+        return p.range_text()
+
     def _row_tooltip(self, p) -> str:
         return i18n.tr("{label} ({key}) · 写口 {write} · 范围 {range}\n\n{detail}",
                        label=p.label_text(), key=p.key,
-                       write=self._write_desc(p), range=p.range_text(),
+                       write=self._write_desc(p), range=self._row_range_text(p),
                        detail=self._param_tooltip(p))
 
     def _cell_tooltip(self, p, v) -> str:
@@ -393,6 +409,7 @@ class ParamsPage(QWidget):
         # 操作员看到的是"超时/无应答"而不是设计好的"请先升级固件"。
         self._model_supported = None
         self._model_baseline = None
+        self._motor_baseline = None
         self._model_source_text("")
 
     def set_online(self, onl: bool):
@@ -529,7 +546,8 @@ class ParamsPage(QWidget):
             self._log(i18n.tr("[ERR] 调参[导入HYY] {err}", err=e))
             return
         try:
-            snap, model, notes = HY.to_snapshot(cfg, self._baseline)
+            snap, model, notes = HY.to_snapshot(cfg, self._baseline,
+                                                motor_limits=self._motor_limits())
         except Exception as e:                      # noqa: BLE001
             QMessageBox.critical(self, i18n.tr("映射失败"), str(e))
             self._log(i18n.tr("[ERR] 调参[导入HYY] {err}", err=e))
@@ -713,11 +731,14 @@ class ParamsPage(QWidget):
         self._sync_from_snapshot(snap)
         self._device_synced = True
         self._baseline = snap
+        self._motor_baseline = snap.get("motor")
+        self._refresh_row_tooltips()
         self._refresh_state()
         if self._pending_export:
             path, self._pending_export = self._pending_export, None
             try:
-                PIO.dump_snapshot(snap, path)
+                PIO.dump_snapshot(snap, path, model=self._model_baseline,
+                                  motor=snap.get("motor"))
                 self.status.setText(i18n.tr(
                     "已导出到 {path} — 同文件再导入时 diff 应为空", path=path))
                 self._log(i18n.tr("[OK] 调参[导出] 写 {path}", path=path))
@@ -912,13 +933,17 @@ class ParamsPage(QWidget):
         v = it.data(ROLE_VAL)
         return float(v) if v is not None else None
 
+    def _motor_limits(self):
+        """当前 active motor caps 的逐关节上限；旧固件/未读到时 None -> 24V 内置表。"""
+        return MOIO.caps_joint_limits(self._motor_baseline)
+
     def _refresh_cell_color(self, ri, j):
         v = self._cell_val(ri, j)
         p = C.JOINT_PARAMS[ri]
         if v is None:
             self._paint(ri, j, 2)
             return
-        if C.check_joint(p, v, joint_idx=j):
+        if C.check_joint(p, v, joint_idx=j, motor_limits=self._motor_limits()):
             self._paint(ri, j, 2)
             return
         base = self._synced.get(p.key, {}).get(j)
@@ -946,7 +971,7 @@ class ParamsPage(QWidget):
             it.setForeground(FG_INVALID)
             return
         p = C.JOINT_PARAMS[ri]
-        err = C.check_joint(p, v, joint_idx=j)
+        err = C.check_joint(p, v, joint_idx=j, motor_limits=self._motor_limits())
         it.setData(ROLE_VAL, v)
         if err:
             it.setToolTip(f"{err}\n\n{self._param_tooltip(p)}")
@@ -985,7 +1010,8 @@ class ParamsPage(QWidget):
                     raise ValueError(i18n.tr(
                         "J{axis}.{key} 为空 — 请先 [刷新当前]",
                         axis=j + 1, key=p.key))
-                err = C.check_joint(p, v, joint_idx=j)
+                err = C.check_joint(p, v, joint_idx=j,
+                                    motor_limits=self._motor_limits())
                 if err:
                     raise ValueError(err)
             rel = C.check_joint_limits_relation(row)
@@ -1252,14 +1278,44 @@ class ParamsPage(QWidget):
             i18n.tr("参数文件 (*.yaml *.yml *.json);;所有文件 (*)"))
         if not path:
             return
+        motor = None
+        model = None
         try:
             with open(path, "r", encoding="utf-8") as f:
                 raw = yaml.safe_load(f)
-            snap = C.normalize_snapshot(raw)
+            if not isinstance(raw, dict):
+                raise ValueError(i18n.tr("参数文件顶层须为对象 (joints + global)"))
+            motor = MOIO.parse_motor_section(raw.get("motor"))
+            import_limits = (MOIO.caps_joint_limits(motor) if motor is not None
+                             else self._motor_limits())
+            snap = C.normalize_snapshot(raw, motor_limits=import_limits)
+            if raw.get("model") is not None:
+                model = raw["model"]
+                if not isinstance(model, dict):
+                    raise ValueError(i18n.tr("model 须为对象"))
+                errs = MIO.validate_model(model)
+                if errs:
+                    raise ValueError(i18n.tr(
+                        "以下项不合法, 已拒绝导入:\n  {items}",
+                        items="\n  ".join(errs[:12])))
         except Exception as e:  # noqa: BLE001
             QMessageBox.critical(self, i18n.tr("导入失败"), str(e))
             return
-        dlg = ParamDiffDialog(self, self._baseline, snap)
+        if model is not None:
+            st = self._st
+            if st is not None and getattr(st, "enabled", False):
+                QMessageBox.warning(
+                    self, i18n.tr("需先失能"),
+                    i18n.tr("动力学模型 commit 要求失能态 (固件 0x32 门控)。\n\n"
+                            "请先在 [控制] 页失能, 再重跑导入。"))
+                self.status.setText(i18n.tr("导入被拒绝 —— 需先失能"))
+                return
+        mdiff = MIO.model_diff(self._model_baseline, model) if model is not None else []
+        motordiff = (MOIO.motor_diff(self._motor_baseline, motor)
+                     if motor is not None else [])
+        dlg = ParamDiffDialog(self, self._baseline, snap,
+                              model_diffs=mdiff, model_new=model,
+                              motor_diffs=motordiff, motor_new=motor)
         if dlg.exec_() != QDialog.Accepted:
             self.status.setText(i18n.tr("导入已取消"))
             return
@@ -1276,9 +1332,11 @@ class ParamsPage(QWidget):
                 flash_save = False
                 self.status.setText(i18n.tr("已取消固化选项, 仅下发 RAM"))
         self._log(i18n.tr(
-            "[INFO] 调参[导入] {path}: 差异 {n} 项, 固化={save}",
-            path=path, n=len(dlg.diffs), save=flash_save))
-        self._apply_full_snapshot(snap, flash_save=flash_save)
+            "[INFO] 调参[导入] {path}: 差异 {n} 项 + 模型 {models} 项 + motor {motor} 项, 固化={save}",
+            path=path, n=len(dlg.diffs), models=len(mdiff),
+            motor=len(motordiff), save=flash_save))
+        self._apply_full_snapshot(snap, flash_save=flash_save, motor=motor,
+                                  model=model)
 
     def _apply_hyy_snapshot(self, snap: dict, model: dict, flash_save: bool = False):  # noqa: D401
         """HYY 导入的下发: 与 `_apply_full_snapshot` 同一道闸, **多一段模型 + 读回闸**。"""
@@ -1347,7 +1405,8 @@ class ParamsPage(QWidget):
     def _on_hyy_done(self, res):
         self._on_batch_done(res)
 
-    def _apply_full_snapshot(self, snap: dict, flash_save: bool = False):
+    def _apply_full_snapshot(self, snap: dict, flash_save: bool = False,
+                             motor: dict = None, model: dict = None):
         # 与 [下发全部]/[下发全局] 同一道闸: 未成功 [刷新当前] 前不整套下发。
         # 否则导入路径可绕过安全闸, 且 diff 对话框的"设备当前值"列全空, 用户
         # 无法核对将被覆盖的真实值 (默认控件值盲发的同类风险)。
@@ -1357,10 +1416,14 @@ class ParamsPage(QWidget):
                 self, i18n.tr("确认批量下发"),
                 i18n.tr(
                     "将按固件写口顺序逐条下发整套参数\n"
+                    "  · motor caps (0x09, 须失能){motor_line}\n"
                     "  · 关节 {joints} × {params} 项 (0x22/0x23/0x26)\n"
-                    "  · 全局标量 + friction_model + ff_mask (0x28/0x27)\n\n"
+                    "  · 全局标量 + friction_model + ff_mask (0x28/0x27){model_line}\n\n"
                     "下发生效为即时 RAM 修改 (刚度/限位/前馈), 请确认当前安全。",
-                    joints=C.NUM_JOINTS, params=len(C.JOINT_PARAMS)),
+                    joints=C.NUM_JOINTS, params=len(C.JOINT_PARAMS),
+                    motor_line=(i18n.tr(" + 电机能力段") if motor is not None else ""),
+                    model_line=(i18n.tr(" + 动力学模型 commit (0x30/0x33/0x32) + 读回比对")
+                                if model is not None else "")),
                 QMessageBox.Ok | QMessageBox.Cancel,
                 QMessageBox.Cancel) != QMessageBox.Ok:
             self.status.setText(i18n.tr("批量下发已取消"))
@@ -1379,18 +1442,43 @@ class ParamsPage(QWidget):
         glob = snap["global"]
 
         def worker(arm):
+            motor_res = None
+            if motor is not None:
+                motor_res = PIO.set_motor_caps(arm, motor)
+                if not motor_res[0]:
+                    return {"row": {"ok": {}, "fail": {}}, "glob": None, "mat": mat,
+                            "leaf_ok": {}, "fre_model_ok": True, "mask_ok": True,
+                            "save_ok": None, "motor_res": motor_res,
+                            "full_snapshot": True}
             rowres = PIO.run_ops(arm, ops)
             g, leaf_ok, fre_model_ok, mask_ok = PIO.send_global(arm, glob)
+            mres = None
+            model_diffs = []
+            model_now = None
+            if model is not None:
+                mres = MIO.send_model(arm, model, MIO.MASK_WRITTEN)
+                if mres["commit"][0]:
+                    try:
+                        model_diffs = MIO.readback_compare(arm, model, MIO.MASK_WRITTEN)
+                    except Exception as e:  # noqa: BLE001
+                        model_diffs = [(i18n.tr("读回失败"), None, str(e))]
+                model_now = MIO.read_model_safe(arm)
             save_ok = None
             if flash_save:
-                save_ok = bool(PIO.save_params(arm, 6.0)[0])
+                model_ok = mres is None or (mres["commit"][0] and not model_diffs)
+                if model_ok:
+                    save_ok = bool(PIO.save_params(arm, 6.0)[0])
+                else:
+                    save_ok = None
             return {"row": rowres, "glob": glob, "mat": mat,
                     "leaf_ok": leaf_ok, "fre_model_ok": fre_model_ok, "mask_ok": mask_ok,
-                    "save_ok": save_ok}
+                    "save_ok": save_ok, "motor_res": motor_res, "motor": motor,
+                    "dyn_model": mres, "model_diffs": model_diffs,
+                    "model_now": model_now, "full_snapshot": True}
 
         self._start(i18n.tr("批量下发"), worker, self._sig_batch_done)
 
-    def _rebuild_baseline(self, mat, sg, model_now):
+    def _rebuild_baseline(self, mat, sg, model_now, motor_now=None):
         """基线重建的**单一收口** —— 手写字面量最容易漏键。
         [2026-09-14] 此前 `_on_batch_done` 的成功分支手写了一个只有 `joints` + `global`
         的 dict ⇒ 模型段永远没有基线 ⇒ 下一次导入时模型段**全部显示"新增"、旧值列全空**
@@ -1402,7 +1490,16 @@ class ParamsPage(QWidget):
             "global": {k: (list(v) if isinstance(v, list) else v) for k, v in sg.items()}}
         if model_now is not None:
             self._model_baseline = model_now
+        if motor_now is not None:
+            self._motor_baseline = motor_now
+            self._refresh_row_tooltips()
         self._update_model_label()
+
+    def _refresh_row_tooltips(self):
+        for ri, p in enumerate(C.JOINT_PARAMS):
+            it = self.table.item(ri, 0)
+            if it is not None:
+                it.setToolTip(self._row_tooltip(p))
 
     def _on_batch_done(self, res):
         self._set_busy_ui(False)
@@ -1466,9 +1563,17 @@ class ParamsPage(QWidget):
             self._log(i18n.tr(
                 "[ERR] 调参[模型] 读回不一致 {label}: 期望 {want} 实际 {got}",
                 label=lab, want=repr(want), got=repr(got)))
+        motor_res = res.get("motor_res")
+        motor_ok = True if motor_res is None else bool(motor_res[0])
+        if motor_res is not None and not motor_ok:
+            self._log(i18n.tr("[ERR] 调参[motor caps] 写入失败: {err}",
+                              err=PIO.err_text(motor_res[1])))
+        full = bool(res.get("full_snapshot"))
+        aborted_motor = bool(full and motor_res is not None and not motor_ok)
         gfail = sum(1 for k, ok in leaf_ok.items() if not ok) \
             + (0 if fre_model_ok else 1) + (0 if mask_ok else 1) \
-            + (0 if dyn_ok else 1) + (1 if model_diffs else 0)
+            + (0 if dyn_ok else 1) + (1 if model_diffs else 0) \
+            + (0 if motor_ok else 1)
         if not failc and gfail == 0:
             # 全量成功 = 设备状态已知 (整发快照), 允许后续下发并建立基线
             mat = res["mat"]
@@ -1477,34 +1582,47 @@ class ParamsPage(QWidget):
             # `sg is None` 时保留既有 global 基线 (`_rebuild_baseline` 会照抄)
             self._rebuild_baseline(mat, sg if sg is not None else
                                    (self._baseline or {}).get("global", {}),
-                                   res.get("model_now"))
+                                   res.get("model_now"), res.get("motor"))
             for ri in range(len(C.JOINT_PARAMS)):
                 for j in range(C.NUM_JOINTS):
                     self._refresh_cell_color(ri, j)
             self._refresh_state()
-        msg = (i18n.tr("批量下发完成: 关节成功 {ok}/失败 {fail}, 全局失败 {gfail}",
-                       ok=len(okc), fail=len(failc), gfail=gfail)
-               if wrote_global else
-               i18n.tr("导入下发完成: 摩擦项成功 {ok}/失败 {fail}, 模型 {model}",
-                       ok=len(okc), fail=len(failc),
-                       model=i18n.tr("成功") if dyn_ok else i18n.tr("失败")))
+        if aborted_motor:
+            msg = i18n.tr("批量下发中止: motor caps 写入失败: {err}",
+                          err=PIO.err_text(motor_res[1]))
+        elif full:
+            msg = i18n.tr("批量下发完成: 关节成功 {ok}/失败 {fail}, 全局失败 {gfail}",
+                          ok=len(okc), fail=len(failc), gfail=gfail)
+            if motor_res is not None:
+                msg += i18n.tr("; motor caps 已写入")
+            if dyn_model is not None:
+                msg += i18n.tr("; 动力学模型 {result}",
+                               result=i18n.tr("成功") if dyn_ok else i18n.tr("失败"))
+        elif wrote_global:
+            msg = i18n.tr("批量下发完成: 关节成功 {ok}/失败 {fail}, 全局失败 {gfail}",
+                          ok=len(okc), fail=len(failc), gfail=gfail)
+        else:
+            msg = i18n.tr("导入下发完成: 摩擦项成功 {ok}/失败 {fail}, 模型 {model}",
+                          ok=len(okc), fail=len(failc),
+                          model=i18n.tr("成功") if dyn_ok else i18n.tr("失败"))
         # [2026-09-14] 固化的三种结局都要说清楚 —— 尤其**未固化**这一支。
         # 固件侧 0x30/0x32/0x33/0x26 全都只写 RAM (0x32 只 flash_store_mark_dirty() 标脏),
         # 唯一的落盘入口是 0x25 PARAM_SAVE。所以"没勾固化"= 掉电即回退整次导入,
         # 而原实现在这一支**什么都不说** —— 操作员会以为已经生效并归档。
         unsaved = False
-        if res["save_ok"] is True:
-            msg += i18n.tr("; 已固化到 Flash")
-        elif res["save_ok"] is False:
-            msg += i18n.tr("; 固化失败 (enable 态会返回 0x04 须先失能)")
-        else:
-            unsaved = True
-            msg += i18n.tr("; ⚠ **未固化** —— 本次改动只在 RAM, 掉电即回退。"
-                           "请勾选『下发后固化到 Flash』重跑, 或点 [固化 Flash…]")
+        if not aborted_motor:
+            if res["save_ok"] is True:
+                msg += i18n.tr("; 已固化到 Flash")
+            elif res["save_ok"] is False:
+                msg += i18n.tr("; 固化失败 (enable 态会返回 0x04 须先失能)")
+            else:
+                unsaved = True
+                msg += i18n.tr("; ⚠ **未固化** —— 本次改动只在 RAM, 掉电即回退。"
+                               "请勾选『下发后固化到 Flash』重跑, 或点 [固化 Flash…]")
         self.status.setText(msg)
         self.status.setStyleSheet(
             "background:#4a2020;color:#ffd0d0;padding:5px 8px;border-radius:3px;"
-            if unsaved else
+            if (unsaved or aborted_motor) else
             "background:#23232a;color:#d8d8e0;padding:5px 8px;border-radius:3px;")
         self._log(f"[{'OK' if not failc and gfail == 0 else 'ERR'}] "
                   + i18n.tr("调参[批量] {msg}", msg=msg))
@@ -1617,7 +1735,8 @@ class ParamDiffDialog(QDialog):
          而范围校验不会响、比率型阈值也覆盖不到。
     """
     def __init__(self, parent, old_snap, new_snap, model_diffs=None,
-                 model_baseline=None, model_new=None, notes=None, unmapped=None):
+                 model_baseline=None, model_new=None, notes=None, unmapped=None,
+                 motor_diffs=None, motor_new=None):
         super().__init__(parent)
         self.setWindowTitle(i18n.tr("参数导入 — 差异预览"))
         self.resize(880, 560)
@@ -1625,19 +1744,31 @@ class ParamDiffDialog(QDialog):
         self.diffs = C.diff_snapshots(old_snap, new_snap)
         self.model_diffs = list(model_diffs or [])
         self.has_model = model_new is not None
+        self.motor_diffs = list(motor_diffs or [])
+        self.has_motor = motor_new is not None
 
         lay = QVBoxLayout(self)
 
         # --- 恒定横幅 ---
         banner = QLabel()
+        parts = []
         if self.has_model:
-            banner.setText(i18n.tr(
+            parts.append(i18n.tr(
                 "本文件**含动力学模型段** —— 将写入连杆动力学 (m/com/I) 与电机转子惯量 jm。"))
-            banner.setStyleSheet("background:#2a3a2a;color:#c8f0c8;padding:6px 8px;border-radius:3px;")
         else:
-            banner.setText(i18n.tr(
+            parts.append(i18n.tr(
                 "本文件**不含动力学模型段** —— 关节与全局参数会下发，"
                 "**动力学模型不会被改动**。"))
+        if self.has_motor:
+            parts.append(i18n.tr(
+                "本文件**含 motor 电机能力段** —— 将写入 active motor caps (需失能)。"))
+        else:
+            parts.append(i18n.tr(
+                "本文件**不含 motor 段** —— motor caps 保持设备当前值不变。"))
+        banner.setText("\n".join(parts))
+        if self.has_model or self.has_motor:
+            banner.setStyleSheet("background:#2a3a2a;color:#c8f0c8;padding:6px 8px;border-radius:3px;")
+        else:
             banner.setStyleSheet("background:#3a3320;color:#f0e0b0;padding:6px 8px;border-radius:3px;")
         banner.setWordWrap(True)
         lay.addWidget(banner)
@@ -1662,6 +1793,11 @@ class ParamDiffDialog(QDialog):
                          i18n.tr("动力学模型 ({n} 项)", n=len(self.model_diffs)),
                          None, None))
             rows.extend((lab, old, new, None) for lab, old, new in self.model_diffs)
+        if self.motor_diffs:
+            rows.append(("__hdr__",
+                         i18n.tr("电机能力 motor ({n} 项)", n=len(self.motor_diffs)),
+                         None, None))
+            rows.extend((lab, old, new, None) for lab, old, new in self.motor_diffs)
 
         tb = QTableWidget(len(rows), 4)
         tb.setHorizontalHeaderLabels([i18n.tr("参数"), i18n.tr("旧值 (设备当前)"),

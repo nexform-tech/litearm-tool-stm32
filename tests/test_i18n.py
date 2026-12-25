@@ -39,6 +39,7 @@ COVERAGE = [
     "litetool/gripper.py",
     "litetool/params_io.py",
     "litetool/model_io.py",
+    "litetool/motor_io.py",
     "litetool/hyy_config.py",
     "litetool/dfu/job.py",
     "litetool/dfu/controller.py",

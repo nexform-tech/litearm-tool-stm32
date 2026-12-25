@@ -80,6 +80,24 @@ def test_parse_basic_fields(cfg):
     assert cfg.gravity == pytest.approx((0.0, 0.0, -9.802))
 
 
+def test_to_snapshot_accepts_48v_baseline_jf_vel_max(cfg):
+    """48V 基线 jf_vel_max 高于 24V 目录上限时，HYY 导入自检必须用基线 motor 段放行。"""
+    base48 = yaml.safe_load((REPO / "presets" / "48v.yaml").read_text("utf-8"))
+    assert base48["joints"][4]["jf_vel_max"] == 47.124
+    snap, _, _ = H.to_snapshot(cfg, base48)
+    assert snap["joints"][4]["jf_vel_max"] == 47.124
+    # 显式 motor_limits 也支持
+    snap2, _, _ = H.to_snapshot(
+        cfg, base48, motor_limits={
+            "tau_phys_max": base48["motor"]["tau_phys_max"],
+            "speed_hw_max": base48["motor"]["speed_hw_max"],
+            "mit_q_max": base48["motor"]["mit_q_max"],
+            "mit_dq_max": base48["motor"]["mit_dq_max"],
+            "mit_tau_max": base48["motor"]["mit_tau_max"],
+        })
+    assert snap2["joints"][4]["jf_vel_max"] == 47.124
+
+
 # ---------------------------------------------------------------------------
 # ★ A12: 摩擦三元组 21 值 float32 逐位 == 固件出厂值
 # ---------------------------------------------------------------------------

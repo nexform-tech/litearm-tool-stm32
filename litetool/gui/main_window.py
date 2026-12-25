@@ -49,6 +49,7 @@ from litetool.gui.pages.overview_page import OverviewPage
 from litetool.gui.pages.params_page import ParamsPage
 from litetool.gui.pages.scene_page import ScenePage
 from litetool.gui.pages.settings_page import SettingsPage
+from litetool.gui.pages.tcp_velocity_page import TcpVelocityPage
 from litetool.gui.pages.zerog_page import ZeroGPage
 from litetool.gui.widgets import LogPanel, NavList, StatusStrip
 from litetool.sdk_worker import SdkWorker, exit_zero_g_and_hold
@@ -228,6 +229,9 @@ class MainWindow(QMainWindow):
                        JointPage(self._settings))
         self._add_page("cart", "笛卡尔", "get_tcp / ik / move_p",
                        CartPage())
+        self._add_page("tcpvel", "TCP 速度压力",
+                       "末端 TCP 速度测量 / 同步 PTP 极限往返压力",
+                       TcpVelocityPage())
         self._add_page("zerog", "零重力", "拖动示教（保活由 SDK 维持）", ZeroGPage())
         # Windows 包不装 litegrip：导航项直接把限制写在名字上，别让用户点进去
         # 才发现连接按钮是灰的（issue #44）。
@@ -307,7 +311,8 @@ class MainWindow(QMainWindow):
         return self.stack.currentWidget().widget()
 
     _GROUPS = {"监视": ("overview", "scene", "capture", "log"),
-               "操作": ("machine", "fault", "joint", "cart", "zerog", "gripper"),
+               "操作": ("machine", "fault", "joint", "cart", "tcpvel", "zerog",
+                        "gripper"),
                # ⚠ 新页 key 必须登记在这里: `_group_for` 用的是无默认值的 next(),
                # 漏登记会在 __init__ 期间抛 StopIteration -> 崩启动。
                "参数": ("params", "motion", "install", "activation", "firmware",
@@ -351,6 +356,10 @@ class MainWindow(QMainWindow):
         c.movel.connect(self._on_movel)
         c.jog_step.connect(self._on_jog_step)
         c.stop_req.connect(self._on_stop_jog)
+        self.pages["tcpvel"].set_log(
+            lambda m: self._log(m, category="velocity"))
+        self.pages["tcpvel"].set_submit(self._submit)
+        self.pages["tcpvel"].run_req.connect(self._on_tcp_velocity_run)
         z.zg.connect(self._on_zero_g)
         self.pages["diag"].bench_req.connect(self._on_bench)
         self.pages["params"].set_log(
@@ -515,6 +524,35 @@ class MainWindow(QMainWindow):
 
     def _after_simple(self, res):
         pass
+
+    def _after_enable(self, res):
+        """使能失败且是 motor caps 校验码 (0x09/0x0A) 时，拉取诊断并展示差异。"""
+        if res.ok:
+            return
+        err = getattr(res, "error", None)
+        if not (isinstance(err, pa.CommandRejectedError)
+                and int(getattr(err, "code", -1)) in (0x09, 0x0A)):
+            return
+
+        def worker(arm):
+            from litetool import motor_io as MOIO
+            from litetool import params_io as PIO
+            return {"check": PIO.read_motor_check(arm),
+                    "caps": PIO.read_motor_caps(arm)}
+
+        self._submit(i18n.tr("读取 motor 校验诊断"), worker,
+                     self._after_motor_check_diag)
+
+    def _after_motor_check_diag(self, res):
+        if not res.ok or not getattr(res, "value", None):
+            return
+        from litetool import motor_io as MOIO
+        val = res.value
+        lines = MOIO.check_report_lines(val.get("check") or {}, val.get("caps"))
+        text = "\n".join(lines)
+        self._log(i18n.tr("[WARN] 使能前电机参数校验未通过:\n{detail}", detail=text),
+                  category="command", event="motor.check.failed")
+        QMessageBox.warning(self, i18n.tr("电机能力校验未通过"), text)
 
     def _after_move(self, res, resync_joint_targets: bool = False):
         if res.ok:
@@ -718,7 +756,7 @@ class MainWindow(QMainWindow):
 
     def _set_armed(self, on: bool):
         self._armed = on
-        for key in ("machine", "joint", "cart", "zerog"):
+        for key in ("machine", "joint", "cart", "tcpvel", "zerog"):
             page = self.pages[key]
             page.set_fault_blocked(self._fault_blocked)
             page.set_armed(on)
@@ -924,7 +962,7 @@ class MainWindow(QMainWindow):
 
     def _apply_busy(self):
         busy = self.worker.busy
-        for key in ("machine", "joint", "cart", "zerog", "capture", "diag"):
+        for key in ("machine", "joint", "cart", "tcpvel", "zerog", "capture", "diag"):
             page = self.pages[key]
             if hasattr(page, "set_busy"):
                 page.set_busy(busy)
@@ -934,6 +972,32 @@ class MainWindow(QMainWindow):
 
     def _tick_plot(self):
         self.pages["overview"].refresh_plot(self.worker.model)
+
+    # ================= TCP 速度压力测试 =================
+    def _on_tcp_velocity_run(self, payload: dict):
+        op = i18n.tr("TCP 速度压力测试")
+        if self._motion_denied(op):
+            return
+        sc = str(payload.get("scenario", ""))
+        sp = float(payload.get("speed", 0.0))
+        extra = i18n.tr(
+            "\n速度倍率 {sp:.2f}；>0.5 已勾选高速确认。", sp=sp) if sp > 0.5 else ""
+        if QMessageBox.warning(
+                self, i18n.tr("确认 TCP 速度压力测试"),
+                i18n.tr("将按场景「{sc}」执行末端 TCP 速度测量/压力测试。\n"
+                        "运行前会自动复位全局调速器 100%，结束后回到起始位姿并保持使能。\n"
+                        "请确认工作空间已清空、急停可及。{extra}",
+                        sc=sc, extra=extra),
+                QMessageBox.Ok | QMessageBox.Cancel,
+                QMessageBox.Cancel) != QMessageBox.Ok:
+            self.pages["tcpvel"].status_lbl.setText(i18n.tr("TCP 速度测试已取消"))
+            return
+        page = self.pages["tcpvel"]
+        payload = dict(payload)
+        payload["restore_speed_percent"] = self._speed_percent
+        page.begin_run()
+        self._submit(i18n.tr("TCP 速度压力测试"),
+                     page.run_worker(payload), page._on_run_done)
 
     # ================= 整机命令 =================
     def _on_ctrl_cmd(self, name: str):
@@ -956,7 +1020,7 @@ class MainWindow(QMainWindow):
             self._submit(i18n.tr("复位 reset"), lambda arm: arm.reset(), self._after_reset)
         elif name == "enable":
             self._submit(i18n.tr("使能 enable"), lambda arm: arm.enable(),
-                         self._after_simple)
+                         self._after_enable)
         elif name == "disable":
             self._submit(i18n.tr("失能 disable"), lambda arm: arm.disable(),
                          self._after_disabled)

@@ -372,3 +372,102 @@ def test_build_row_ops_skips_vec_items_the_board_does_not_have():
     assert "kd_extra" not in keys                # vec item 15 板子没有
     assert "friction_v" in keys
     assert "kp" in keys and "q_min" in keys      # ctrl/limits 恒在
+
+
+def _snap_with_motor(caps=None):
+    snap = load_snap()
+    snap["motor"] = caps or {
+        "tau_phys_max": [97.0, 97.0, 40.0, 40.0, 18.0, 18.0, 18.0],
+        "speed_hw_max": [12.043, 12.043, 10.472, 10.472, 47.124, 47.124, 47.124],
+        "mit_q_max": [12.566, 12.566, 12.5, 12.5, 12.5, 12.5, 12.5],
+        "mit_dq_max": [20.0, 20.0, 20.0, 20.0, 48.0, 48.0, 48.0],
+        "mit_tau_max": [120.0, 120.0, 40.0, 40.0, 18.0, 18.0, 18.0],
+    }
+    return snap
+
+
+def test_cell_validation_uses_active_motor_caps():
+    """48V active caps 下 J5 的 jf_vel_max/tau_max 可以被接受; 无 caps 的 24V 表拒绝。"""
+    _app, pg, _rec = _page(snap=_snap_with_motor())
+    ri_jf = PP.JOINT_KEYS.index("jf_vel_max")
+    ri_tau = PP.JOINT_KEYS.index("tau_max")
+    pg._loading = True
+    try:
+        pg._set_table_val(ri_jf, 4, 47.124)
+        pg._set_table_val(ri_tau, 4, 18.0)
+        pg._loading = False
+        mat = pg._ui_matrix()
+        assert mat[4]["jf_vel_max"] == 47.124
+        assert mat[4]["tau_max"] == 18.0
+        pg._refresh_cell_color(ri_jf, 4)
+        assert pg.table.item(ri_jf, 5).background().color().name() != "#fbe0e0"
+    finally:
+        pg._loading = False
+
+    # 无 motor 段 (旧固件 / 24V 内置表): 同样数值必须判非法
+    _app2, pg2, _rec2 = _page(snap=load_snap())
+    ri_jf = PP.JOINT_KEYS.index("jf_vel_max")
+    pg2._loading = True
+    pg2._set_table_val(ri_jf, 4, 47.124)
+    pg2._loading = False
+    with pytest.raises(ValueError, match="J5.jf_vel_max"):
+        pg2._ui_matrix()
+
+
+def test_import_diff_dialog_shows_motor_section():
+    from litetool import motor_io as MOIO
+    snap = _snap_with_motor()
+    old = {k: list(v) for k, v in snap["motor"].items() if k != "variant"}
+    new = {k: list(v) for k, v in old.items()}
+    new["speed_hw_max"][0] = 6.283
+    diffs = MOIO.motor_diff(old, new)
+    _app = QApplication.instance() or QApplication([])
+    dlg = PP.ParamDiffDialog(None, load_snap(), snap,
+                             motor_diffs=diffs, motor_new=new)
+    try:
+        assert dlg.has_motor and any("speed_hw_max" in lab for lab, _, _ in dlg.motor_diffs)
+    finally:
+        dlg.close()
+
+
+def test_motion_page_parse_uses_active_motor_caps():
+    from litetool.gui.pages.motion_page import MotionPage
+    _app = QApplication.instance() or QApplication([])
+    pg = MotionPage()
+    for j in range(C.NUM_JOINTS):
+        pg._set_val(0, j, 2.0)
+        pg._set_val(1, j, 2.0)
+        pg._set_val(2, j, 16.0)
+        pg._set_val(3, j, 320.0)
+    pg._set_val(0, 4, 47.124)
+    pg._set_val(1, 4, 47.124)
+    pg._motor_caps = _snap_with_motor()["motor"]
+    parsed = pg._parse()
+    assert parsed is not None and parsed[4][1] == 47.124
+    # 没有 caps (旧固件) -> 回退 24V 上限，J5 47.124 必须标红拒绝
+    pg._motor_caps = None
+    assert pg._parse() is None
+
+
+def test_full_snapshot_applies_motor_caps_first(monkeypatch):
+    """整套下发把 motor caps 放在参数写口之前，并在成功后更新 motor 基线。"""
+    from tests.fake_arm import FakeArm
+
+    monkeypatch.setattr(PP.QMessageBox, "warning",
+                        staticmethod(lambda *a, **k: QMessageBox.Ok))
+    arm = FakeArm()
+    snap = _snap_with_motor()
+    _app, pg, _rec = _page(snap=snap, st=_St())
+    started = {}
+    monkeypatch.setattr(pg, "_start",
+                        lambda what, worker, sig: started.update(worker=worker))
+    pg._apply_full_snapshot(snap, flash_save=False, motor=snap["motor"])
+    res = started["worker"](arm)
+    assert res["motor_res"] == (True, None)
+    pg._on_batch_done(res)
+    calls = [c[0] for c in arm.calls]
+    assert "set_motor_caps" in calls
+    if "set_joint_param" in calls:
+        assert calls.index("set_motor_caps") < calls.index("set_joint_param")
+    assert pg._motor_baseline == snap["motor"]
+    assert "motor caps 已写入" in pg.status.text()

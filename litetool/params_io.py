@@ -18,6 +18,7 @@ import yaml
 
 from litetool import i18n
 from litetool import param_catalog as C
+from litetool import motor_io as MIO
 
 # ERR 码中文映射（固件 `RSP_ERR` payload = [echoed_cmd, code]）
 ERR_TEXT = {
@@ -64,9 +65,9 @@ def set_joint_motion(arm, idx: int, speed_limit: float, vel_max: float,
                      acc_max: float, jerk: float) -> Result:
     """0x0D 逐关节运动限制 (**RAM-only**; 重启回固件默认)。
 
-    固件校验 (1.14.3 起): speed<=vel<=speed_hw_max
-    (6.283/6.283/5.864/5.864/20.944×3), acc<=1000, jerk<=10000; 任一非法回
-    ERR{0x0D,0x02} 且一个字段都不改 (原子)。
+    固件校验 (1.14.3 起): speed<=vel<=min(speed_hw_max, mit_dq_max) ——
+    跟随 active motor caps (24V: 6.283/5.864/20.944; 48V: 12.043/11.729/47.124);
+    acc<=1000, jerk<=10000; 任一非法回 ERR{0x0D,0x02} 且一个字段都不改 (原子)。
     """
     return _call(lambda: arm.params.set_joint_motion(
         idx, speed_limit, vel_max, acc_max, jerk))
@@ -99,6 +100,26 @@ def reset_factory(arm) -> Result:
     SDK 不代劳 `disable()` —— 代劳等于替调用方做安全决策。
     """
     return _call(lambda: arm.params.reset_factory())
+
+
+def read_motor_caps(arm):
+    """读取 active motor caps; 旧固件无 0x0A 时返回 None."""
+    try:
+        return MIO.read_motor_caps(arm)
+    except pa.CommandRejectedError as e:
+        if int(getattr(e, "code", -1)) == 0:
+            return None
+        raise
+
+
+def set_motor_caps(arm, section) -> Result:
+    """写 motor caps (0x09, 单帧原子; 失败返回固件 ERR code)."""
+    return _call(lambda: MIO.set_motor_caps(arm, section))
+
+
+def read_motor_check(arm):
+    """读取最近一次 Enable 前 RID 校验缓存 (0x1D)."""
+    return MIO.read_motor_check(arm)
 
 
 # --------------------------------------------------------------------------
@@ -245,8 +266,21 @@ def read_snapshot(arm) -> Dict[str, Any]:
         glob["ff_mask"] = int(arm.get_ff_mask(timeout=0.5)) & C.FF_ALL_MASK
     except Exception as e:  # noqa: BLE001
         raise OSError(i18n.tr("ff_mask 读回失败 (get_ff_mask): {err}", err=e)) from e
-    return {"joints": joints, "global": glob,
-            "supported": {"vec": sorted(vec), "scalar": sorted(scalar)}}
+    out = {"joints": joints, "global": glob,
+           "supported": {"vec": sorted(vec), "scalar": sorted(scalar)}}
+    try:
+        motor = MIO.read_motor_caps(arm)
+        if motor is not None:
+            out["motor"] = motor
+    except pa.UnsupportedByFirmwareError:
+        pass
+    except pa.CommandRejectedError as e:
+        if int(getattr(e, "code", -1)) != 0:
+            raise OSError(i18n.tr("motor caps 读回失败: {err}", err=e)) from e
+    except pa.MotionTimeoutError:
+        # 旧固件 / SDK 假传输未实现 0x0A: motor 段是可选能力, 省略而不是拖垮整页刷新
+        pass
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -297,7 +331,7 @@ def send_global(arm, g: dict):
     return g, leaf_ok, model_ok, mask_ok
 
 
-def dump_snapshot(snap: dict, path: str, model: dict = None) -> None:
+def dump_snapshot(snap: dict, path: str, model: dict = None, motor: dict = None) -> None:
     """写快照到 yaml。
 
     `[2026-09-14]` `model` 为可选第三段 (动力学模型)。产线存档**必须**带上它 ——
@@ -314,6 +348,16 @@ def dump_snapshot(snap: dict, path: str, model: dict = None) -> None:
     if model is not None:
         doc["model"] = {"body": [list(b) for b in model.get("body", [])],
                         "jm": list(model.get("jm", []))}
+    if motor is None:
+        motor = snap.get("motor")
+    if motor is not None:
+        mdoc = {}
+        if "variant" in motor:
+            mdoc["variant"] = motor["variant"]
+        for key in MIO.MOTOR_KEYS:
+            if key in motor:
+                mdoc[key] = list(motor[key])
+        doc["motor"] = mdoc
     with open(path, "w", encoding="utf-8") as f:
         yaml.safe_dump(doc, f, allow_unicode=True, sort_keys=False,
                        default_flow_style=False)

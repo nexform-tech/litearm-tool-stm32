@@ -50,12 +50,25 @@ def make_state(n: int = 7, seq: int = 0, mode: int = 1, flags: int = 0x200,
 class _FakeAck:
     """对应 SDK 的 `_Ack`：状态解码结果落在 `.state`，钩子挂在 `._on_status` 上。"""
 
-    def __init__(self):
+    def __init__(self, arm=None):
         self.state: Optional[pa.RobotState] = None
         self.raw_calls = 0
+        self.arm = arm
 
     def _on_status(self, payload: bytes) -> None:
         self.raw_calls += 1
+
+    def expect(self, want: int, timeout: float, label: str, echo_cmd=None, **kw):
+        arm = self.arm
+        if want == 0x5A:
+            if not getattr(arm, "motor_supported", True):
+                raise pa.CommandRejectedError("get_motor_caps 未实现", cmd=0x5B, code=0)
+            return ("RSP", arm._motor_caps_payload())
+        if want == 0x5B:
+            if not getattr(arm, "motor_supported", True):
+                raise pa.CommandRejectedError("get_motor_check 未实现", cmd=0x5B, code=0)
+            return ("RSP", arm._motor_check_payload())
+        raise AssertionError(f"FakeAck.expect 未支持 want=0x{want:02X}")
 
 
 class _FakeParams:
@@ -122,9 +135,15 @@ class _FakeParams:
         from litetool import param_catalog as _C
         vals = (float(speed_limit), float(vel_max), float(acc_max), float(jerk))
         sp, vm, am, jk = vals
+        caps = getattr(self._arm, "motor_caps", None)
+        try:
+            vlim = min(float(caps["speed_hw_max"][idx]),
+                       float(caps["mit_dq_max"][idx])) if caps else _C.SPEED_HW_MAX[idx]
+        except (KeyError, IndexError, TypeError):
+            vlim = _C.SPEED_HW_MAX[idx]
         finite = all(v == v and abs(v) <= 3.4028235e38 for v in vals)
         if (not finite or sp <= 0.0 or vm <= 0.0 or am <= 0.0 or jk <= 0.0
-                or sp > vm or vm > _C.SPEED_HW_MAX[idx]
+                or sp > vm or vm > vlim
                 or am > 1000.0 or jk > 10000.0):
             raise pa.CommandRejectedError(
                 "joint motion 非法 (固件 ERR{0x0D,0x02})", cmd=0x0D, code=0x02)
@@ -306,7 +325,7 @@ class FakeArm:
     frame_period = 0.01
 
     def __init__(self, n: int = 7, firmware: str = DEFAULT_FW, silent: bool = False):
-        self._a = _FakeAck()
+        self._a = _FakeAck(self)
         self.n = n
         self.firmware = firmware
         self.calls: list = []
@@ -340,6 +359,16 @@ class FakeArm:
                           for gp in _C.GLOBAL_PARAMS for s in gp.subs}
         self.ff_scalar[(9, 0)] = 0x1BF        # ff_mask（只读扩展项）
         self.last_reset_reason = "normal"
+        self.motor_supported = True
+        self.motor_caps = {
+            "tau_phys_max": [97.0, 97.0, 40.0, 40.0, 12.5, 12.5, 12.5],
+            "speed_hw_max": [6.283, 6.283, 5.864, 5.864, 20.944, 20.944, 20.944],
+            "mit_q_max": [12.566, 12.566, 12.5, 12.5, 12.5, 12.5, 12.5],
+            "mit_dq_max": [20.0, 20.0, 10.0, 10.0, 30.0, 30.0, 30.0],
+            "mit_tau_max": [120.0, 120.0, 40.0, 40.0, 12.5, 12.5, 12.5],
+        }
+        self.motor_check = {"status": 0, "mismatch_mask": 0, "seen_mask": 0,
+                            "actual": [[0.0, 0.0, 0.0] for _ in range(7)]}
 
     # ---- 错误注入 ----
     def _maybe_raise(self):
@@ -390,10 +419,37 @@ class FakeArm:
             raise self.write_error
         self.frames.append((cmd, payload, guarded))
 
+    def _write_query(self, cmd: int, payload: bytes = b""):
+        """对应 SDK 的查询下行 (motor caps / motor check 读取用)。"""
+        self.calls.append(("_write_query", (cmd, payload)))
+        self._maybe_raise()
+        self.frames.append((cmd, payload, False))
+
     def _cmd(self, cmd, payload=b"", label="", timeout=1.0):
         self.calls.append((label or cmd, payload))
         self._maybe_raise()
         self.frames.append((cmd, payload, True))
+        if cmd == 0x09:
+            import math, struct
+            vals = list(struct.unpack("<" + "f" * 35, payload))
+            keys = ("tau_phys_max", "speed_hw_max", "mit_q_max", "mit_dq_max", "mit_tau_max")
+            self.motor_caps = {k: vals[i * 7:(i + 1) * 7] for i, k in enumerate(keys)}
+
+    def _motor_caps_payload(self) -> bytes:
+        import struct
+        keys = ("tau_phys_max", "speed_hw_max", "mit_q_max", "mit_dq_max", "mit_tau_max")
+        vals = [float(x) for k in keys for x in self.motor_caps[k]]
+        return struct.pack("<" + "f" * 35, *vals)
+
+    def _motor_check_payload(self) -> bytes:
+        import struct
+        mc = self.motor_check
+        out = bytearray()
+        out += bytes([int(mc.get("status", 0))])
+        out += struct.pack("<II", int(mc.get("mismatch_mask", 0)), int(mc.get("seen_mask", 0)))
+        for j in range(7):
+            out += struct.pack("<fff", *mc.get("actual", [[0.0] * 3] * 7)[j])
+        return bytes(out)
 
     def enable(self, attempts: int = 12):
         self.enabled = True

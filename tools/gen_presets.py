@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import re
 import sys
 from pathlib import Path
@@ -20,17 +21,36 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
 from litetool import firmware_defaults as FD  # noqa: E402
+from litetool import param_catalog as C  # noqa: E402
 
 _JOINT_ORDER = ["kp", "kd", "tau_max", "q_min", "q_max", "friction", "ki", "i_max",
                 "wall_stiff", "wall_damp", "wall_tau_max", "gravity_scale", "inertia_scale",
-                "friction_v", "friction_fc0", "friction_fc1", "drag_gain", "kd_extra"]
+                "friction_v", "friction_fc0", "friction_fc1", "drag_gain", "kd_extra",
+                # [1.14.3] 0x26 item17..31 逐关节安全/限制
+                "temp_warning_c", "temp_warning_cycles", "fb_stable_frames",
+                "pos_margin_rad", "pos_recover_band_rad", "overspeed_factor",
+                "pos_debounce_cycles", "overspeed_debounce_cycles",
+                "follow_debounce_cycles", "motor_err_debounce_cycles",
+                "hold_kp_scale", "hold_kd_scale", "zg_drag_kd",
+                "following_error", "jf_vel_max"]
 #: 尾字段的注释 (与人工维护版保持一致)
 _JOINT_COMMENT = {
     "kd_extra": "# [段③] τ 域软件微分阻尼 (腕部必须 0)",
 }
+_JOINT_SECTION_COMMENT = {
+    "temp_warning_c": "  # ---- [1.14.3] 0x26 item17..31 逐关节安全/限制 ----",
+}
+#: 整数语义字段（渲染成 5 而不是 5.0，与既有预设格式一致）
+_JOINT_INT_KEYS = {
+    "temp_warning_cycles", "fb_stable_frames", "pos_debounce_cycles",
+    "overspeed_debounce_cycles", "follow_debounce_cycles",
+    "motor_err_debounce_cycles",
+}
 _GLOBAL_SCALARS = ["wall_margin", "fric_db", "fric_v2_eps"]
 _GLOBAL_ZG = ["drag_db", "wall_fw_kd"]
-_GLOBAL_MISC = ["hold_kp_gain", "friction_slew", "payload_mass"]
+_GLOBAL_MISC = ["hold_kp_gain"]
+_GLOBAL_SAFETY = ["watchdog_timeout_s", "fb_stale_s", "status_rate_hz"]
+_GLOBAL_MISC2 = ["friction_slew", "payload_mass"]
 
 _HEADER = """# ============================================================
 # {title}
@@ -50,8 +70,11 @@ def render(snap: dict, *, title: str, ff_mask: int) -> str:
     for i, j in enumerate(snap["joints"], start=1):
         out.append(f"- name: J{i}\n")
         for k in _JOINT_ORDER:
+            if k in _JOINT_SECTION_COMMENT:
+                out.append(f"{_JOINT_SECTION_COMMENT[k]}\n")
             c = f"          {_JOINT_COMMENT[k]}" if k in _JOINT_COMMENT else ""
-            out.append(f"  {k}: {_num(j[k])}{c}\n")
+            val = str(int(round(j[k]))) if k in _JOINT_INT_KEYS else _num(j[k])
+            out.append(f"  {k}: {val}{c}\n")
     g = snap["global"]
     out.append("global:\n")
     for k in _GLOBAL_SCALARS:
@@ -62,12 +85,31 @@ def render(snap: dict, *, title: str, ff_mask: int) -> str:
     out.append("  # ---- [段③ §6.2] ----\n")
     for k in _GLOBAL_MISC:
         out.append(f"  {k}: {_num(g[k])}\n")
+    out.append("  # ---- [1.14.3] 0x28 item32..34 全局安全/通信 ----\n")
+    for k in _GLOBAL_SAFETY:
+        if k == "status_rate_hz":
+            txt = str(int(round(g[k])))
+        elif k in ("watchdog_timeout_s", "fb_stale_s"):
+            txt = f"{float(g[k]):.2f}"
+        else:
+            txt = _num(g[k])
+        out.append(f"  {k}: {txt}\n")
+    for k in _GLOBAL_MISC2:
+        out.append(f"  {k}: {_num(g[k])}\n")
     for k in ("gravity", "payload_com"):
         out.append(f"  {k}:\n")
         for v in g[k]:
             out.append(f"  - {_num(v)}\n")
     out.append(f"  friction_model: {int(g['friction_model'])}\n")
     out.append(f"  ff_mask: {int(ff_mask)}\n")
+    motor = snap.get("motor")
+    if motor:
+        out.append("motor:\n")
+        if motor.get("variant"):
+            out.append(f"  variant: {motor['variant']}\n")
+        for key in ("tau_phys_max", "speed_hw_max", "mit_q_max",
+                    "mit_dq_max", "mit_tau_max"):
+            out.append(f"  {key}: [{', '.join(_num(v) for v in motor[key])}]\n")
     return "".join(out)
 
 
@@ -118,7 +160,15 @@ def sync_values(text: str, snap: dict) -> str:
         if mm:
             indent, key, sp, _val, tail = mm.groups()
             if section == "joints" and key in _JOINT_ORDER:
-                out.append(f"{indent}{key}:{sp}{_num(snap['joints'][joint][key])}{tail or ''}\n")
+                v = snap['joints'][joint][key]
+                try:
+                    keep = float(_val) == float(v)
+                except (TypeError, ValueError):
+                    keep = False
+                if keep:
+                    out.append(line)
+                else:
+                    out.append(f"{indent}{key}:{sp}{_num(v)}{tail or ''}\n")
                 i += 1
                 continue
             if section == "global" and key in g:
@@ -126,6 +176,17 @@ def sync_values(text: str, snap: dict) -> str:
                 newv = ("[" + ", ".join(_num(x) for x in v) + "]" if isinstance(v, list)
                         else str(int(v)) if key in ("ff_mask", "friction_model")
                         else _num(v))
+                # 数值相同则保留原行 (避免 0.10 -> 0.1 / 100 -> 100.0 的纯格式漂移)
+                keep = False
+                if not isinstance(v, list):
+                    try:
+                        keep = float(_val) == float(v)
+                    except (TypeError, ValueError):
+                        keep = False
+                if keep:
+                    out.append(line)
+                    i += 1
+                    continue
                 out.append(f"{indent}{key}:{sp}{newv}{tail or ''}\n")
                 i += 1
                 continue
@@ -137,12 +198,22 @@ def sync_values(text: str, snap: dict) -> str:
 def targets(snap: dict) -> dict:
     """相对路径 -> 期望内容。"""
     tpl_path = REPO / "templates" / "params_example.yaml"
+    snap48 = copy.deepcopy(snap)
+    caps48 = C.MOTOR_VARIANTS["48V"]
+    snap48["motor"] = caps48
+    # 48V 关节的 jf_vel_max 跟随 48V 能力上限 (min(speed_hw_max, mit_dq_max))
+    for j in range(C.NUM_JOINTS):
+        snap48["joints"][j]["jf_vel_max"] = min(float(caps48["speed_hw_max"][j]),
+                                                float(caps48["mit_dq_max"][j]))
     return {
         "presets/current_master_defaults.yaml": render(
             snap, title="当前固件出厂默认 (generated from defaults.c)", ff_mask=snap["global"]["ff_mask"]),
         "presets/se1_friction.yaml": render(
             snap, title="SE1 摩擦 v2 隔离预设: ff_mask 仅 master+friction(0x11=17), 便于单独标定摩擦",
             ff_mask=FD.FF_BITS["FF_MASTER"] | FD.FF_BITS["FF_FRICTION"]),
+        "presets/48v.yaml": render(
+            snap48, title="48V 整机预设: 关节/全局同 24V 出厂默认，motor 段为 48V 电机能力，jf_vel_max 按 48V 上限放开",
+            ff_mask=snap["global"]["ff_mask"]),
         "templates/params_example.yaml": sync_values(tpl_path.read_text("utf-8"), snap),
     }
 

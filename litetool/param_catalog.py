@@ -231,6 +231,27 @@ TAU_HARD_MAX = (97.0, 97.0, 40.0, 40.0, 12.5, 12.5, 12.5)
 #: ⚠ 不是 MIT 量化量程 `limits.dq_max` (20/10/30)。
 SPEED_HW_MAX = (6.283, 6.283, 5.864, 5.864, 20.944, 20.944, 20.944)
 
+#: 已知整机 BOM 的电机能力（真机 RID 实测 + 型号手册速度/扭矩）。
+#: 48V_4310M 尚未接入实机，等读到 RID_PMAX/VMAX/TMAX 后再补。
+MOTOR_VARIANTS = {
+    "24V": {
+        "variant": "24V",
+        "tau_phys_max": [97.0, 97.0, 40.0, 40.0, 12.5, 12.5, 12.5],
+        "speed_hw_max": [6.283, 6.283, 5.864, 5.864, 20.944, 20.944, 20.944],
+        "mit_q_max": [12.566, 12.566, 12.5, 12.5, 12.5, 12.5, 12.5],
+        "mit_dq_max": [20.0, 20.0, 10.0, 10.0, 30.0, 30.0, 30.0],
+        "mit_tau_max": [120.0, 120.0, 40.0, 40.0, 12.5, 12.5, 12.5],
+    },
+    "48V": {
+        "variant": "48V",
+        "tau_phys_max": [97.0, 97.0, 40.0, 40.0, 12.5, 12.5, 12.5],
+        "speed_hw_max": [12.043, 12.043, 11.729, 11.729, 47.124, 47.124, 47.124],
+        "mit_q_max": [12.566, 12.566, 12.5, 12.5, 12.5, 12.5, 12.5],
+        "mit_dq_max": [20.0, 20.0, 20.0, 20.0, 50.0, 50.0, 50.0],
+        "mit_tau_max": [120.0, 120.0, 40.0, 40.0, 12.5, 12.5, 12.5],
+    },
+}
+
 JOINT_PARAMS: list[JointParam] = [
     # key              label(中文)           unit        lo     hi      dec  kind      item
     JointParam("kp",           "kp 刚度",          "Nm/rad",  0.0,   500.0,  1, "ctrl"),
@@ -684,19 +705,34 @@ def clamp_value(lo: float, hi: float, v: float) -> float:
     return min(max(float(v), lo), hi)
 
 
-def check_joint(jp: JointParam, v, joint_idx: int = 0) -> str | None:
+def check_joint(jp: JointParam, v, joint_idx: int = 0,
+                motor_limits: dict | None = None) -> str | None:
     """校验一个逐关节单元格值。q_min/q_max 的 q_min<q_max 关系在关节级另行校验。
 
     `tau_max` 的实际上限 = min(目录全局上限, 该关节型号峰值) —— 与固件
     `params_set_joint_ctrl` 同口径; 超过时固件回 ERR{0x22,0x02}。
+    提供了 `motor_limits` (来自配置 `motor` 段) 时改用该配置的 caps 上限。
     """
     label = f"J{joint_idx + 1}.{jp.key}"
-    hi = jp.hi
+    lo, hi = jp.lo, jp.hi
     if jp.hi_by_joint and 0 <= joint_idx < len(jp.hi_by_joint):
         hi = jp.hi_by_joint[joint_idx]
-    if jp.key == "tau_max" and 0 <= joint_idx < len(TAU_HARD_MAX):
-        hi = min(hi, TAU_HARD_MAX[joint_idx])
-    err = check_value(jp.lo, hi, v, integer=jp.integer, label=label)
+    if jp.key == "tau_max":
+        if motor_limits is not None and 0 <= joint_idx < NUM_JOINTS:
+            hi = min(jp.hi, motor_limits["tau_phys_max"][joint_idx],
+                     motor_limits["mit_tau_max"][joint_idx])
+        elif 0 <= joint_idx < len(TAU_HARD_MAX):
+            hi = min(hi, TAU_HARD_MAX[joint_idx])
+    elif jp.key == "jf_vel_max":
+        if motor_limits is not None and 0 <= joint_idx < NUM_JOINTS:
+            hi = min(motor_limits["speed_hw_max"][joint_idx],
+                     motor_limits["mit_dq_max"][joint_idx])
+    elif jp.key in ("q_min", "q_max"):
+        if motor_limits is not None and 0 <= joint_idx < NUM_JOINTS:
+            pmax = float(motor_limits["mit_q_max"][joint_idx])
+            lo = max(lo, -pmax)
+            hi = min(hi, pmax)
+    err = check_value(lo, hi, v, integer=jp.integer, label=label)
     if err:
         return err
     if jp.kind == "vec" and jp.item in (9, 10, 11):
@@ -743,10 +779,11 @@ def joint_default(j) -> dict:
     return out
 
 
-def normalize_snapshot(raw) -> dict:
+def normalize_snapshot(raw, motor_limits: dict | None = None) -> dict:
     """把 yaml/json 解析出的 dict 规范化; 结构/类型错误抛 ValueError(中文)。
 
     只做结构 + 数值类型 + 数值范围 校验; 不校验 q_min<q_max (在关节级 list)。
+    `motor_limits` 非 None 时 joints.tau_max/jf_vel_max 按该 motor caps 上限校验。
     """
     if not isinstance(raw, dict):
         raise ValueError(i18n.tr("参数文件顶层须为对象 (joints + global)"))
@@ -772,7 +809,7 @@ def normalize_snapshot(raw) -> dict:
                 continue
             # 用 check_joint 而不是 check_value: tau_max 的型号峰值、jf_vel_max 的
             # 逐关节 speed_hw_max、拍数项的整数约束都在那里。
-            err = check_joint(p, v, joint_idx=i)
+            err = check_joint(p, v, joint_idx=i, motor_limits=motor_limits)
             if err:
                 raise ValueError(err)
         rel = check_joint_limits_relation(jd)

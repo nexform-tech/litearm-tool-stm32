@@ -53,6 +53,7 @@ three navigation groups on the left + a collapsible log at the bottom.
 | Operate | **Machine** | Enable / disable / reset / clear faults / home / global speed / park / read state / reset reason |
 | | **Joints** | `move_j` / `move_js` / single-joint `move_mit` / whole-arm `move_mit_all`; live measured angles and [Fill from current angles]; one-click ready pose `[0, 0.5, 0, -1, 0, 0.6, 0]` (trimmed/padded to the axis count); explicit `movej` takeover. Target boxes are re-synced to the final measured position after home and Cartesian moves (a joint-page `movej` leaves a freshly typed target untouched) |
 | | **Cartesian** | Read TCP / `ik` solve / `move_p` / `movel` (straight line) / base- or tool-frame jog (hold to run, release to stop) / controlled stop / one-click ready pose (the same joint-space `movej` path as the joint page) |
+| | **TCP velocity stress** | End-effector TCP velocity measurement/stress: live Jacobian and FK-difference TCP speed curve, calculation formulas and per-frame process data; single-axis/combination/random/target multi-ratio/synchronous-PTP limit round-trip stress; offline pose and synchronous-PTP candidate search; limits read live from the device (no hardcoded 24V/48V); 300 Hz CSV export |
 | | **Zero-G** | Hand-guiding (keep-alive is maintained by the SDK background thread; this tool sends no heartbeat frames) |
 | | **Gripper** | LiteGrip (Linux only): connect / enable / open / close / grasp / zero-torque stop / telemetry / calibration / write zero |
 | Tuning | **Parameters** | Joint parameters and the 0x26/0x27/0x28 feed-forward family: read back / edit and send / ff_mask / batch import-export / persist to flash / factory reset |
@@ -501,6 +502,12 @@ Usage:
    sending" (a second confirmation; the arm must first be disabled on the Machine page).
    [Export current] reads everything back to YAML in the same shape as import, so re-importing
    the same file produces an empty diff (closed loop).
+   The YAML may also carry an optional `motor` section (five 7-element arrays:
+   `tau_phys_max`, `speed_hw_max`, `mit_q_max`, `mit_dq_max`, `mit_tau_max`) for motor
+   capabilities. Import validates `joints` limits (`tau_max/jf_vel_max/q_min/q_max`) against
+   it, lists motor changes in the diff preview, and sends `CMD_SET_MOTOR_CAPS(0x09)` before the
+   rest. Old firmware/files without `motor` stay compatible; on `ERR{0x10,0x09/0x0A}` the tool
+   reads `CMD_GET_MOTOR_CHECK(0x1D)` and shows the per-joint/register expected vs actual diff.
 5. The status line shows the latest result, ACK, or ERR. Disconnect disables the page and shows
    a notice; reconnecting restores it.
 

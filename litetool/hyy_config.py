@@ -243,7 +243,8 @@ def _check_range(key: str, v: float, where: str) -> None:
         raise HyyConfigError(err)
 
 
-def to_snapshot(cfg: HyyConfig, baseline: Optional[dict]) -> Tuple[dict, dict, List[str]]:
+def to_snapshot(cfg: HyyConfig, baseline: Optional[dict],
+                motor_limits: Optional[dict] = None) -> Tuple[dict, dict, List[str]]:
     """把 yaml 映射成 `param_catalog.normalize_snapshot` 形状的**完整**快照。
 
     返回 `(snapshot, model, notes)`:
@@ -256,12 +257,22 @@ def to_snapshot(cfg: HyyConfig, baseline: Optional[dict]) -> Tuple[dict, dict, L
       15 个标量 + 2 个数组 + `friction_model` + `ff_mask` 全部存在, 缺一项即 raise;
       而没有设备基线就无从补齐未映射字段。
 
+    `motor_limits` 为 active motor caps 的逐关节上限；未提供时自动取
+    `baseline.get("motor")` (48V 设备的基线已带 motor 段)。缺失时回退目录 24V 上限。
+
     **只导辨识产物**: `dynamics_parameters` 的摩擦三元组 + 模型段。`axis.smin/smax` /
     `axis.torque_max` / `gravity` 刻意不导 (见模块 docstring 的说明)。
     """
     if baseline is None:
         raise HyyConfigError(i18n.tr(
             "尚无设备基线 —— 请先点 [刷新当前] 再导入 (导入需要基线补齐未映射字段)"))
+    lim = motor_limits
+    if lim is None and isinstance(baseline.get("motor"), dict):
+        sec = baseline["motor"]
+        keys = ("tau_phys_max", "speed_hw_max", "mit_q_max", "mit_dq_max", "mit_tau_max")
+        if all(isinstance(sec.get(k), (list, tuple)) and len(sec[k]) == C.NUM_JOINTS
+               for k in keys):
+            lim = {k: [float(x) for x in sec[k]] for k in keys}
 
     notes: List[str] = []
     joints: List[Dict[str, Any]] = []
@@ -302,7 +313,7 @@ def to_snapshot(cfg: HyyConfig, baseline: Optional[dict]) -> Tuple[dict, dict, L
     glob = {k: (list(v) if isinstance(v, list) else v) for k, v in baseline["global"].items()}
 
     snap = {"joints": joints, "global": glob}
-    C.normalize_snapshot(snap)          # 自检: 产物必须过固件同源的校验
+    C.normalize_snapshot(snap, motor_limits=lim)   # 自检: 产物必须过固件同源的校验
     model = {"body": model_body, "jm": model_jm}
     return snap, model, notes
 

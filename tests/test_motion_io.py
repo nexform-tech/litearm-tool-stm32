@@ -31,15 +31,31 @@ def test_set_motion_rejects_and_is_atomic():
 
 
 def test_set_motion_rejects_above_per_joint_hardware_max():
-    """1.14.3: 0x0D cap = 该关节 24V 空载最大速度 (不是 limits.dq_max)。"""
+    """0x0D cap = 该关节 min(speed_hw_max, mit_dq_max) (跟随 active motor caps)。"""
     arm = FakeArm()
-    # J1 硬件上限 6.283; 20 (旧 limits.dq_max) 必须被拒
+    # J1 24V 硬件上限 6.283; 20 (旧 limits.dq_max) 必须被拒
     ok, code = PIO.set_joint_motion(arm, 0, 2.0, 20.0, 16.0, 320.0)
     assert not ok and code == 0x02
     ok, code = PIO.set_joint_motion(arm, 0, 2.0, 6.283, 16.0, 320.0)
     assert ok and code is None
-    # J5 硬件上限 20.944; 20.944 合法, 30 (旧 limits.dq_max) 拒绝
+    # J5 24V 上限 20.944; 20.944 合法, 30 拒绝
     ok, code = PIO.set_joint_motion(arm, 4, 2.0, 30.0, 40.0, 800.0)
     assert not ok and code == 0x02
     ok, code = PIO.set_joint_motion(arm, 4, 2.0, 20.944, 40.0, 800.0)
     assert ok and code is None
+
+
+def test_set_motion_48v_caps_open_speed_limit():
+    """48V caps 下 J5 允许 47.124 rad/s，但超过 speed_hw_max 仍拒绝。"""
+    arm = FakeArm()
+    arm.motor_caps = {
+        "tau_phys_max": [97.0, 97.0, 40.0, 40.0, 12.5, 12.5, 12.5],
+        "speed_hw_max": [12.043, 12.043, 11.729, 11.729, 47.124, 47.124, 47.124],
+        "mit_q_max": [12.566, 12.566, 12.5, 12.5, 12.5, 12.5, 12.5],
+        "mit_dq_max": [20.0, 20.0, 20.0, 20.0, 50.0, 50.0, 50.0],
+        "mit_tau_max": [120.0, 120.0, 40.0, 40.0, 12.5, 12.5, 12.5],
+    }
+    ok, code = PIO.set_joint_motion(arm, 4, 47.124, 47.124, 40.0, 800.0)
+    assert ok and code is None
+    ok, code = PIO.set_joint_motion(arm, 4, 47.2, 47.2, 40.0, 800.0)
+    assert not ok and code == 0x02

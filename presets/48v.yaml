@@ -1,0 +1,284 @@
+# ============================================================
+# 48V 整机预设: 关节/全局同 24V 出厂默认，motor 段为 48V 电机能力，jf_vel_max 按 48V 上限放开
+# 本文件由 `tools/gen_presets.py` 从固件真源生成 —— **不要手改**, 改固件后重跑生成器。
+# 真源: litearm-stm32/User/litearm/params/{defaults.c, joint_limit_macros.h}
+# 一致性由 tests/test_preset_sync.py 断言 (固件仓不在场时跳过)。
+# ============================================================
+joints:
+- name: J1
+  kp: 400.0
+  kd: 5.0
+  tau_max: 97.0
+  q_min: -2.809547
+  q_max: 2.809547
+  friction: 0.0
+  ki: 40.0
+  i_max: 20.0
+  wall_stiff: 200.0
+  wall_damp: 2.0
+  wall_tau_max: 19.5
+  gravity_scale: 1.0
+  inertia_scale: 1.0
+  friction_v: 0.7516675846
+  friction_fc0: 1.2365977725
+  friction_fc1: -1.2027613259
+  drag_gain: 0.6
+  kd_extra: 6.0          # [段③] τ 域软件微分阻尼 (腕部必须 0)
+  # ---- [1.14.3] 0x26 item17..31 逐关节安全/限制 ----
+  temp_warning_c: 100.0
+  temp_warning_cycles: 5
+  fb_stable_frames: 8
+  pos_margin_rad: 0.05
+  pos_recover_band_rad: 0.3
+  overspeed_factor: 1.5
+  pos_debounce_cycles: 5
+  overspeed_debounce_cycles: 5
+  follow_debounce_cycles: 5
+  motor_err_debounce_cycles: 20
+  hold_kp_scale: 0.6
+  hold_kd_scale: 1.0
+  zg_drag_kd: 0.1
+  following_error: 2.0
+  jf_vel_max: 12.043
+- name: J2
+  kp: 400.0
+  kd: 5.0
+  tau_max: 97.0
+  q_min: -1.727547
+  q_max: 1.727547
+  friction: 0.0
+  ki: 40.0
+  i_max: 20.0
+  wall_stiff: 200.0
+  wall_damp: 2.0
+  wall_tau_max: 19.5
+  gravity_scale: 1.0
+  inertia_scale: 1.0
+  friction_v: 0.6422411449
+  friction_fc0: 2.2810411248
+  friction_fc1: -1.6098626827
+  drag_gain: 0.6
+  kd_extra: 6.0          # [段③] τ 域软件微分阻尼 (腕部必须 0)
+  # ---- [1.14.3] 0x26 item17..31 逐关节安全/限制 ----
+  temp_warning_c: 100.0
+  temp_warning_cycles: 5
+  fb_stable_frames: 8
+  pos_margin_rad: 0.05
+  pos_recover_band_rad: 0.3
+  overspeed_factor: 1.5
+  pos_debounce_cycles: 5
+  overspeed_debounce_cycles: 5
+  follow_debounce_cycles: 5
+  motor_err_debounce_cycles: 20
+  hold_kp_scale: 0.6
+  hold_kd_scale: 1.0
+  zg_drag_kd: 0.1
+  following_error: 2.0
+  jf_vel_max: 12.043
+- name: J3
+  kp: 300.0
+  kd: 4.0
+  tau_max: 40.0
+  q_min: -2.809547
+  q_max: 2.809547
+  friction: 0.0
+  ki: 25.0
+  i_max: 6.0
+  wall_stiff: 150.0
+  wall_damp: 2.0
+  wall_tau_max: 5.25
+  gravity_scale: 1.0
+  inertia_scale: 1.0
+  friction_v: 0.198322635
+  friction_fc0: 0.3937211882
+  friction_fc1: -0.4179275663
+  drag_gain: 0.6
+  kd_extra: 6.0          # [段③] τ 域软件微分阻尼 (腕部必须 0)
+  # ---- [1.14.3] 0x26 item17..31 逐关节安全/限制 ----
+  temp_warning_c: 100.0
+  temp_warning_cycles: 5
+  fb_stable_frames: 8
+  pos_margin_rad: 0.05
+  pos_recover_band_rad: 0.3
+  overspeed_factor: 1.5
+  pos_debounce_cycles: 5
+  overspeed_debounce_cycles: 5
+  follow_debounce_cycles: 5
+  motor_err_debounce_cycles: 20
+  hold_kp_scale: 0.6
+  hold_kd_scale: 1.0
+  zg_drag_kd: 0.1
+  following_error: 2.0
+  jf_vel_max: 11.729
+- name: J4
+  kp: 300.0
+  kd: 5.0
+  tau_max: 40.0
+  q_min: -3.071547
+  q_max: 0.017547
+  friction: 0.0
+  ki: 25.0
+  i_max: 6.0
+  wall_stiff: 150.0
+  wall_damp: 2.0
+  wall_tau_max: 5.25
+  gravity_scale: 1.0
+  inertia_scale: 1.0
+  friction_v: 0.2568607392
+  friction_fc0: 0.5860973702
+  friction_fc1: -0.4929894835
+  drag_gain: 0.6
+  kd_extra: 6.0          # [段③] τ 域软件微分阻尼 (腕部必须 0)
+  # ---- [1.14.3] 0x26 item17..31 逐关节安全/限制 ----
+  temp_warning_c: 100.0
+  temp_warning_cycles: 5
+  fb_stable_frames: 8
+  pos_margin_rad: 0.05
+  pos_recover_band_rad: 0.3
+  overspeed_factor: 1.5
+  pos_debounce_cycles: 5
+  overspeed_debounce_cycles: 5
+  follow_debounce_cycles: 5
+  motor_err_debounce_cycles: 20
+  hold_kp_scale: 0.6
+  hold_kd_scale: 1.0
+  zg_drag_kd: 0.1
+  following_error: 2.0
+  jf_vel_max: 11.729
+- name: J5
+  kp: 50.0
+  kd: 2.5
+  tau_max: 12.5
+  q_min: -2.809547
+  q_max: 2.809547
+  friction: 0.0
+  ki: 10.0
+  i_max: 4.0
+  wall_stiff: 100.0
+  wall_damp: 2.0
+  wall_tau_max: 1.0
+  gravity_scale: 1.0
+  inertia_scale: 1.0
+  friction_v: 0.0291239433
+  friction_fc0: 0.0939571985
+  friction_fc1: -0.0984806607
+  drag_gain: 0.6
+  kd_extra: 0.0          # [段③] τ 域软件微分阻尼 (腕部必须 0)
+  # ---- [1.14.3] 0x26 item17..31 逐关节安全/限制 ----
+  temp_warning_c: 100.0
+  temp_warning_cycles: 5
+  fb_stable_frames: 8
+  pos_margin_rad: 0.05
+  pos_recover_band_rad: 0.3
+  overspeed_factor: 1.5
+  pos_debounce_cycles: 5
+  overspeed_debounce_cycles: 5
+  follow_debounce_cycles: 5
+  motor_err_debounce_cycles: 20
+  hold_kp_scale: 0.6
+  hold_kd_scale: 1.0
+  zg_drag_kd: 0.1
+  following_error: 2.0
+  jf_vel_max: 47.124
+- name: J6
+  kp: 50.0
+  kd: 2.5
+  tau_max: 12.5
+  q_min: -1.553547
+  q_max: 1.553547
+  friction: 0.0
+  ki: 10.0
+  i_max: 3.0
+  wall_stiff: 60.0
+  wall_damp: 3.0
+  wall_tau_max: 1.0
+  gravity_scale: 1.0
+  inertia_scale: 1.0
+  friction_v: 0.0843532073
+  friction_fc0: 0.1179036092
+  friction_fc1: -0.0867767902
+  drag_gain: 0.6
+  kd_extra: 0.0          # [段③] τ 域软件微分阻尼 (腕部必须 0)
+  # ---- [1.14.3] 0x26 item17..31 逐关节安全/限制 ----
+  temp_warning_c: 100.0
+  temp_warning_cycles: 5
+  fb_stable_frames: 8
+  pos_margin_rad: 0.05
+  pos_recover_band_rad: 0.3
+  overspeed_factor: 1.5
+  pos_debounce_cycles: 5
+  overspeed_debounce_cycles: 5
+  follow_debounce_cycles: 5
+  motor_err_debounce_cycles: 20
+  hold_kp_scale: 0.6
+  hold_kd_scale: 1.0
+  zg_drag_kd: 0.1
+  following_error: 2.0
+  jf_vel_max: 47.124
+- name: J7
+  kp: 50.0
+  kd: 2.5
+  tau_max: 12.5
+  q_min: -1.553547
+  q_max: 1.553547
+  friction: 0.0
+  ki: 10.0
+  i_max: 3.0
+  wall_stiff: 20.0
+  wall_damp: 1.0
+  wall_tau_max: 1.0
+  gravity_scale: 1.0
+  inertia_scale: 1.0
+  friction_v: 0.0420698459
+  friction_fc0: 0.0771025486
+  friction_fc1: -0.0788818003
+  drag_gain: 0.6
+  kd_extra: 0.0          # [段③] τ 域软件微分阻尼 (腕部必须 0)
+  # ---- [1.14.3] 0x26 item17..31 逐关节安全/限制 ----
+  temp_warning_c: 100.0
+  temp_warning_cycles: 5
+  fb_stable_frames: 8
+  pos_margin_rad: 0.05
+  pos_recover_band_rad: 0.3
+  overspeed_factor: 1.5
+  pos_debounce_cycles: 5
+  overspeed_debounce_cycles: 5
+  follow_debounce_cycles: 5
+  motor_err_debounce_cycles: 20
+  hold_kp_scale: 0.6
+  hold_kd_scale: 1.0
+  zg_drag_kd: 0.1
+  following_error: 2.0
+  jf_vel_max: 47.124
+global:
+  wall_margin: 0.02
+  fric_db: 0.02
+  fric_v2_eps: 0.05
+  # ---- [段② 零重力] ----
+  drag_db: 0.0
+  wall_fw_kd: 0.8
+  # ---- [段③ §6.2] ----
+  hold_kp_gain: 2.0
+  # ---- [1.14.3] 0x28 item32..34 全局安全/通信 ----
+  watchdog_timeout_s: 0.10
+  fb_stale_s: 0.08
+  status_rate_hz: 100
+  friction_slew: 60.0
+  payload_mass: 0.0
+  gravity:
+  - 0.0
+  - 0.0
+  - -9.81
+  payload_com:
+  - 0.0
+  - 0.0
+  - 0.0
+  friction_model: 1
+  ff_mask: 447
+motor:
+  variant: 48V
+  tau_phys_max: [97.0, 97.0, 40.0, 40.0, 12.5, 12.5, 12.5]
+  speed_hw_max: [12.043, 12.043, 11.729, 11.729, 47.124, 47.124, 47.124]
+  mit_q_max: [12.566, 12.566, 12.5, 12.5, 12.5, 12.5, 12.5]
+  mit_dq_max: [20.0, 20.0, 20.0, 20.0, 50.0, 50.0, 50.0]
+  mit_tau_max: [120.0, 120.0, 40.0, 40.0, 12.5, 12.5, 12.5]

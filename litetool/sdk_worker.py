@@ -524,11 +524,11 @@ class SdkWorker:
                 silent_since = None
 
     def _candidate_ports(self) -> list:
-        """重连候选：**上次成功的口优先**，然后按 `ports.find_ports()` 的顺序。
+        """重连候选：**上次成功的口优先**，然后只取 `ports.find_ports()` 里的臂口。
 
-        跳过没有 USB VID/PID 的内核占位节点（Windows 的幽灵 COM60–COM67、
-        Linux 的 ttyS0..31）：它们不是 USB 设备，拨一次只会白等一个写超时，
-        期间还挡住了真正可用的口。
+        只认 `_role == "arm"`（board CDC interface 1）：夹爪口（interface 3）、
+        接口号未知的板载口、其它 USB 串口以及系统占位节点都不试，否则断线重连
+        可能拨到夹爪口，或对着幽灵 COM 口白等一个写超时。
         """
         out = []
         if self._port:
@@ -539,7 +539,7 @@ class SdkWorker:
                 dev = row.get("device")
                 if not dev or dev in out:
                     continue
-                if row.get("_rank") == 2:      # 系统串口占位节点，不是 USB 设备
+                if row.get("_role") != "arm":  # 只拨机械臂口（interface 1）
                     continue
                 out.append(dev)
         except Exception as e:  # noqa: BLE001 - 枚举失败仍可试上次的口

@@ -1,11 +1,13 @@
-"""串口枚举 —— 板载 CDC 排最前，其余按名称排序。
+"""串口枚举 —— 板载 CDC 排最前，按 USB 接口号区分机械臂/夹爪，其余按名称排序。
 
-SDK 的 `find_cdc_port()` 只回**第一个** VID:PID 匹配的口（够用于自动连接）；
+SDK 的 `find_cdc_port()` 只回第一个 interface 1 的板载口（够用于自动连接）；
 下拉框需要看得到全部候选，故这里另列一份。
 """
 from __future__ import annotations
 
-from typing import Dict, List
+from typing import Dict, List, Optional
+
+from litearm.transport import usb_interface_number
 
 from litetool import i18n
 
@@ -13,16 +15,23 @@ from litetool import i18n
 USB_VID = 0x1D50
 USB_PID = 0x606F
 
+# CDC 接口号：臂 = interface 1（MI_01），夹爪 = interface 3（MI_03）
+_ARM_INTERFACE = 1
+_GRIPPER_INTERFACE = 3
+
 DEFAULT_BAUD = 921600          # CDC 虚拟串口忽略波特率，此处仅占位
 
 
-def find_ports() -> List[Dict[str, str]]:
-    """返回 [{device, description, _ours}]，板载 CDC 恒排最前。
+def find_ports() -> List[Dict[str, object]]:
+    """返回 [{device, description, _ours, _rank, _interface, _role}]，板载 CDC 恒排最前。
 
     ⚠ 标签必须**如实**：早先的实现给**每一个**串口都套上 "LiteArm STM32" 前缀
     （连 JLink 探针和 31 个不存在的 /dev/ttyS* 占位节点都是），用户照着一个
     写着 LiteArm 的条目点 [连接]，只会拿到一句超时 —— 而且完全不知道为什么。
     这里改成：板载口显式标出，其余一律用**设备自己的名字**。
+
+    新固件的同一 VID:PID 下有机械臂（interface 1）和夹爪（interface 3）两个 CDC；
+    `_role` 只对板载口有意义（``arm`` / ``gripper`` / ``unknown``），非板载口为 ``""``。
     """
     try:
         from serial.tools import list_ports
@@ -36,10 +45,23 @@ def find_ports() -> List[Dict[str, str]]:
         desc = (p.description or "").strip()
         ours = (p.vid == USB_VID and p.pid == USB_PID)
         if ours:
-            label = i18n.tr("✔ LiteArm STM32（板载 CDC）— {desc}",
-                            desc=desc or dev)
+            iface: Optional[int] = usb_interface_number(p)
+            if iface == _ARM_INTERFACE:
+                role = "arm"
+                label = i18n.tr("✔ LiteArm STM32（机械臂 CDC · MI_01）— {desc}",
+                                desc=desc or dev)
+            elif iface == _GRIPPER_INTERFACE:
+                role = "gripper"
+                label = i18n.tr("✔ LiteArm STM32（夹爪 CDC · MI_03）— {desc}",
+                                desc=desc or dev)
+            else:
+                role = "unknown"
+                label = i18n.tr("✔ LiteArm STM32（板载 CDC）— {desc}",
+                                desc=desc or dev)
             rank = 0
         elif p.vid is not None:
+            iface = None
+            role = ""
             vid_pid = (f"{p.vid:04X}:{p.pid:04X}" if p.pid is not None
                        else f"{p.vid:04X}")
             label = i18n.tr("{desc}（VID:PID {vid_pid}）— {dev}",
@@ -48,10 +70,15 @@ def find_ports() -> List[Dict[str, str]]:
             rank = 1
         else:
             # 没有 VID/PID 的是内核占位节点（典型是 ttyS0..31），不是 USB 设备
+            iface = None
+            role = ""
             label = i18n.tr("{dev}（系统串口，非 USB）", dev=dev)
             rank = 2
-        rows.append({"device": dev, "description": label,
-                     "_ours": ours, "_rank": rank})
-    # 板载口最前（JLink 等其它 USB 串口不得抢占首位），系统占位节点垫底
-    rows.sort(key=lambda r: (r["_rank"], r["device"]))
+        rows.append({"device": dev, "description": label, "_ours": ours,
+                     "_rank": rank, "_interface": iface, "_role": role})
+    # 板载口最前（JLink 等其它 USB 串口不得抢占首位），板载里臂口在前，
+    # 系统占位节点垫底
+    rows.sort(key=lambda r: (r["_rank"],
+                             0 if r["_role"] == "arm" else 1,
+                             r["device"]))
     return rows

@@ -2791,6 +2791,8 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '写入 ': 'Writing ',
  ' B (假件)': ' B (fake)',
  '✔ LiteArm STM32（板载 CDC）— {desc}': '✔ LiteArm STM32 (onboard CDC) — {desc}',
+ '✔ LiteArm STM32（机械臂 CDC · MI_01）— {desc}': '✔ LiteArm STM32 (arm CDC · MI_01) — {desc}',
+ '✔ LiteArm STM32（夹爪 CDC · MI_03）— {desc}': '✔ LiteArm STM32 (gripper CDC · MI_03) — {desc}',
  '{dev}（系统串口，非 USB）': '{dev} (system serial port, not USB)',
  'USB 串口': 'USB serial port',
  '{name} 有 {rows} 行，时间轴有 {n} 行 —— 拒绝导出错位数据': '{name} has {rows} rows but the timeline has {n} rows — '

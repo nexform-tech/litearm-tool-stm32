@@ -1,4 +1,4 @@
-"""串口枚举 —— 标签必须**如实**。
+"""串口枚举 —— 标签必须**如实**，并按 USB 接口号区分机械臂/夹爪。
 
 2026-09-13 实测事故：本机同时插着板载 CDC（`1d50:606f` → ttyACM2）和 ATK 调试探针
 （`04d8:00df` → ttyACM0），另有 31 个内核占位节点 `/dev/ttyS*`。旧实现给**每一个**
@@ -11,11 +11,14 @@ from litetool import ports as P
 
 
 class _Port:
-    def __init__(self, device, vid=None, pid=None, description=""):
+    def __init__(self, device, vid=None, pid=None, description="",
+                 location="", hwid=""):
         self.device = device
         self.vid = vid
         self.pid = pid
         self.description = description
+        self.location = location
+        self.hwid = hwid
 
 
 @pytest.fixture
@@ -25,17 +28,45 @@ def fake_ports(monkeypatch):
         _Port("/dev/ttyS0"),                                     # 内核占位节点
         _Port("/dev/ttyS1"),
         _Port("/dev/ttyACM0", 0x04D8, 0x00DF, "ATK-FS-HID-CMSIS-DAP"),
-        _Port("/dev/ttyACM2", P.USB_VID, P.USB_PID, "STM32 Virtual ComPort"),
+        _Port("/dev/ttyACM1", P.USB_VID, P.USB_PID, "STM32 Virtual ComPort",
+              location="1-1:1.1",
+              hwid="USB VID:PID=1D50:606F SER=1 LOCATION=1-1:1.1"),
+        _Port("/dev/ttyACM2", P.USB_VID, P.USB_PID, "STM32 Virtual ComPort",
+              location="1-1:1.3",
+              hwid="USB VID:PID=1D50:606F SER=1 LOCATION=1-1:1.3"),
     ]
+    ifaces = {"/dev/ttyACM1": 1, "/dev/ttyACM2": 3}
+
+    def fake_interface(p):
+        # ports.py 必须把 pyserial 的端口对象原样交给探测函数
+        assert p.location or p.hwid
+        return ifaces.get(p.device)
+
     monkeypatch.setattr(list_ports, "comports", lambda: rows)
+    monkeypatch.setattr(P, "usb_interface_number", fake_interface)
     return rows
 
 
-def test_board_is_first(fake_ports):
+def test_arm_board_port_is_first_and_labelled(fake_ports):
     f = P.find_ports()
-    assert f[0]["device"] == "/dev/ttyACM2"
+    assert f[0]["device"] == "/dev/ttyACM1"
     assert f[0]["_ours"] is True
-    assert "板载 CDC" in f[0]["description"]
+    assert f[0]["_rank"] == 0
+    assert f[0]["_interface"] == 1
+    assert f[0]["_role"] == "arm"
+    assert "机械臂" in f[0]["description"]
+    assert "MI_01" in f[0]["description"]
+
+
+def test_gripper_board_port_is_labelled(fake_ports):
+    row = next(r for r in P.find_ports() if r["device"] == "/dev/ttyACM2")
+    assert row["_ours"] is True
+    assert row["_rank"] == 0
+    assert row["_interface"] == 3
+    assert row["_role"] == "gripper"
+    assert "夹爪" in row["description"]
+    assert "MI_03" in row["description"]
+    assert "机械臂" not in row["description"]
 
 
 def test_non_board_ports_do_not_claim_to_be_litearm(fake_ports):
@@ -43,12 +74,16 @@ def test_non_board_ports_do_not_claim_to_be_litearm(fake_ports):
     for r in P.find_ports():
         if not r["_ours"]:
             assert "LiteArm" not in r["description"], r["description"]
+            assert r["_interface"] is None
+            assert r["_role"] == ""
 
 
 def test_probe_shows_its_own_name_and_vid_pid(fake_ports):
     row = next(r for r in P.find_ports() if r["device"] == "/dev/ttyACM0")
     assert "ATK-FS-HID-CMSIS-DAP" in row["description"]
     assert "04D8:00DF" in row["description"]
+    assert row["_interface"] is None
+    assert row["_role"] == ""
 
 
 def test_system_placeholders_sorted_last_and_labelled(fake_ports):
@@ -56,11 +91,52 @@ def test_system_placeholders_sorted_last_and_labelled(fake_ports):
     assert f[-1]["device"].startswith("/dev/ttyS")
     row = next(r for r in f if r["device"] == "/dev/ttyS0")
     assert "非 USB" in row["description"]
+    assert row["_interface"] is None
+    assert row["_role"] == ""
 
 
 def test_order_is_board_then_usb_then_system(fake_ports):
-    ranks = [r["_rank"] for r in P.find_ports()]
-    assert ranks == sorted(ranks)
+    f = P.find_ports()
+    assert [r["_rank"] for r in f] == [0, 0, 1, 2, 2]
+    assert [r["device"] for r in f[:2]] == ["/dev/ttyACM1", "/dev/ttyACM2"]
+
+
+def test_arm_port_precedes_gripper_regardless_of_device_name(monkeypatch):
+    from serial.tools import list_ports
+    rows = [
+        _Port("/dev/ttyACM0", P.USB_VID, P.USB_PID, "STM32 Virtual ComPort"),
+        _Port("/dev/ttyACM1", P.USB_VID, P.USB_PID, "STM32 Virtual ComPort"),
+    ]
+    ifaces = {"/dev/ttyACM0": 3, "/dev/ttyACM1": 1}
+    monkeypatch.setattr(list_ports, "comports", lambda: rows)
+    monkeypatch.setattr(P, "usb_interface_number", lambda p: ifaces[p.device])
+    f = P.find_ports()
+    assert [r["device"] for r in f] == ["/dev/ttyACM1", "/dev/ttyACM0"]
+    assert [r["_role"] for r in f] == ["arm", "gripper"]
+
+
+def test_interface_probe_only_runs_for_board_ports(fake_ports, monkeypatch):
+    probed = []
+    monkeypatch.setattr(P, "usb_interface_number",
+                        lambda p: probed.append(p.device) or 1)
+    P.find_ports()
+    assert probed == ["/dev/ttyACM1", "/dev/ttyACM2"]
+
+
+@pytest.mark.parametrize("iface", [None, 0, 2, 4])
+def test_board_port_with_other_or_missing_interface_is_unknown(monkeypatch, iface):
+    from serial.tools import list_ports
+    rows = [_Port("/dev/ttyACM7", P.USB_VID, P.USB_PID, "STM32 Virtual ComPort")]
+    monkeypatch.setattr(list_ports, "comports", lambda: rows)
+    monkeypatch.setattr(P, "usb_interface_number", lambda p: iface)
+    row = P.find_ports()[0]
+    assert row["_ours"] is True
+    assert row["_rank"] == 0
+    assert row["_interface"] == iface
+    assert row["_role"] == "unknown"
+    assert "板载 CDC" in row["description"]
+    assert "机械臂" not in row["description"]
+    assert "夹爪" not in row["description"]
 
 
 def test_no_ports_at_all(monkeypatch):

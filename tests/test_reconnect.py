@@ -114,7 +114,8 @@ def test_reconnect_prefers_last_port_then_falls_back(monkeypatch):
         raise OSError(f"{port} gone")
 
     monkeypatch.setattr("litetool.ports.find_ports",
-                        lambda: [{"device": "p2"}, {"device": "p3"}])
+                        lambda: [{"device": "p2", "_role": "arm"},
+                                 {"device": "p3", "_role": "arm"}])
     w = SdkWorker(arm_factory=factory, offline_timeout=0.05, idle_timeout=0.005,
                   reconnect_initial_s=0.01, reconnect_max_s=0.02)
     try:
@@ -155,7 +156,7 @@ def test_manual_reconnect_retires_the_old_reconnect_thread(monkeypatch):
         raise OSError(f"{port} gone")
 
     monkeypatch.setattr("litetool.ports.find_ports",
-                        lambda: [{"device": "phantom"}])
+                        lambda: [{"device": "phantom", "_role": "arm"}])
     w = SdkWorker(arm_factory=factory, offline_timeout=0.05, idle_timeout=0.005,
                   reconnect_initial_s=0.01, reconnect_max_s=0.02,
                   close_join_s=0.05)
@@ -193,8 +194,8 @@ def test_reconnect_skips_non_usb_placeholder_ports(monkeypatch):
         raise OSError(f"{port} gone")
 
     monkeypatch.setattr("litetool.ports.find_ports", lambda: [
-        {"device": "COM60", "_rank": 2},
-        {"device": "COM61", "_rank": 2},
+        {"device": "COM60", "_rank": 2, "_role": ""},
+        {"device": "COM61", "_rank": 2, "_role": ""},
     ])
     w = SdkWorker(arm_factory=factory, log=logs.append, offline_timeout=0.05,
                   idle_timeout=0.005, reconnect_initial_s=0.01,
@@ -207,6 +208,61 @@ def test_reconnect_skips_non_usb_placeholder_ports(monkeypatch):
         assert "COM60" not in calls and "COM61" not in calls
         # 每轮一条摘要，而不是每个口一条 WARN（幽灵口能刷几分钟）
         assert any("个端口均无响应" in m for m in logs), logs
+    finally:
+        w.close()
+
+
+def test_candidate_ports_are_last_port_then_arm_only(monkeypatch):
+    """机械臂重连候选只含上次的口 + interface 1 的臂口，夹爪/未知口永不进入。"""
+    w = SdkWorker(arm_factory=lambda port: FakeArm())
+    w._port = "/dev/ttyACM1"
+    monkeypatch.setattr("litetool.ports.find_ports", lambda: [
+        {"device": "/dev/ttyACM0", "_rank": 1, "_role": ""},
+        {"device": "/dev/ttyACM1", "_rank": 0, "_role": "arm"},
+        {"device": "/dev/ttyACM2", "_rank": 0, "_role": "gripper"},
+        {"device": "/dev/ttyACM3", "_rank": 0, "_role": "unknown"},
+        {"device": "/dev/ttyACM4", "_rank": 0, "_role": "arm"},
+        {"device": "/dev/ttyS0", "_rank": 2, "_role": ""},
+    ])
+    assert w._candidate_ports() == ["/dev/ttyACM1", "/dev/ttyACM4"]
+
+
+def test_candidate_ports_without_arm_port_only_keeps_last_port(monkeypatch):
+    w = SdkWorker(arm_factory=lambda port: FakeArm())
+    w._port = "/dev/ttyACM0"
+    monkeypatch.setattr("litetool.ports.find_ports", lambda: [
+        {"device": "/dev/ttyACM1", "_rank": 0, "_role": "gripper"},
+        {"device": "/dev/ttyACM2", "_rank": 0, "_role": "unknown"},
+        {"device": "/dev/ttyACM3", "_rank": 1, "_role": ""},
+    ])
+    assert w._candidate_ports() == ["/dev/ttyACM0"]
+
+
+def test_reconnect_never_dials_gripper_port(monkeypatch):
+    first = FakeArm()
+    calls = []
+
+    def factory(port):
+        calls.append(port)
+        if port == "/dev/ttyACM1" and calls.count(port) == 1:
+            return first
+        raise OSError(f"{port} gone")
+
+    monkeypatch.setattr("litetool.ports.find_ports", lambda: [
+        {"device": "/dev/ttyACM1", "_rank": 0, "_role": "arm"},
+        {"device": "/dev/ttyACM2", "_rank": 0, "_role": "gripper"},
+        {"device": "/dev/ttyACM3", "_rank": 0, "_role": "unknown"},
+    ])
+    w = SdkWorker(arm_factory=factory, offline_timeout=0.05, idle_timeout=0.005,
+                  reconnect_initial_s=0.01, reconnect_max_s=0.02)
+    try:
+        w.open("/dev/ttyACM1")
+        assert wait_for(lambda: w.state is not None)
+        first.silent = True
+        assert wait_for(lambda: len(calls) >= 3)
+        time.sleep(0.05)
+        assert "/dev/ttyACM2" not in calls, "夹爪口不得进入机械臂重连候选"
+        assert "/dev/ttyACM3" not in calls, "未知接口的板载口也不得进入候选"
     finally:
         w.close()
 

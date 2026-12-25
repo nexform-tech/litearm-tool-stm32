@@ -689,11 +689,11 @@ class MainWindow(QMainWindow):
                                    why=page.unavailable_reason))
 
     def _upgrade_candidates(self, hint: str | None) -> list:
-        """升级后重连候选：上次的端口 → 板载臂口（interface 1）。
+        """升级后重连候选：只试上次端口（若仍是臂口），不自动换板。
 
-        端口名重枚举后会变，所以必须发现；同 VID:PID 的夹爪口（interface 3）
-        绝不进入机械臂候选，多块臂板时也不扇出到别的板（见
-        `ports.arm_reconnect_devices`）。唯一板载口且接口号未知时沿用单口兼容回退。
+        安全优先：上次端口消失/改名时只重试旧名字，绝不回退到枚举到的另一块臂板；
+        没有 hint 时才用唯一臂候选。同 VID:PID 的夹爪口（interface 3）绝不进入候选。
+        详见 `ports.arm_reconnect_devices`。
         """
         try:
             return ports_mod.arm_reconnect_devices(prefer=hint)

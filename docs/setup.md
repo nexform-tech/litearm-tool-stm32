@@ -53,7 +53,7 @@ Run the offline suite. It needs no hardware:
 QT_QPA_PLATFORM=offscreen python3 -m pytest -q
 ```
 
-Expected result: `826 passed, 13 skipped` (a few skips depend on the host, e.g. `dpkg-deb` or the firmware tree).
+Expected result: `828 passed, 13 skipped` (a few skips depend on the host, e.g. `dpkg-deb` or the firmware tree).
 
 Then start the GUI, choose the serial port, and connect. The top bar shows the firmware version, for example `Litearm1.4.0-7J`, and the status indicator turns green.
 

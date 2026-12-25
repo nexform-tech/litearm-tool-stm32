@@ -1332,15 +1332,18 @@ class ParamsPage(QWidget):
                     diffs = [(i18n.tr("读回失败"), None, str(e))]
             # ⑤ 只有闸全绿才固化
             save_ok = None
+            save_code = None
             if flash_save and mres["commit"][0] and not diffs:
-                save_ok = bool(PIO.save_params(arm, 6.0)[0])
+                ok, code = PIO.save_params(arm, 6.0)
+                save_ok = bool(ok)
+                save_code = code
             # ⑥ 读回生效模型, 供基线重建
             mnow = MIO.read_model_safe(arm)
             # glob/leaf_ok/... 置空: 本次不写 global, `_on_batch_done` 据此跳过全局统计
             return {"row": rowres, "glob": None, "mat": mat,
                     "leaf_ok": {}, "fre_model_ok": True, "mask_ok": True,
                     "dyn_model": mres, "model_diffs": diffs, "model_now": mnow,
-                    "save_ok": save_ok}
+                    "save_ok": save_ok, "save_code": save_code}
 
         self._start(i18n.tr("HYY 导入下发"), worker, self._sig_hyy_done)
 
@@ -1382,11 +1385,14 @@ class ParamsPage(QWidget):
             rowres = PIO.run_ops(arm, ops)
             g, leaf_ok, fre_model_ok, mask_ok = PIO.send_global(arm, glob)
             save_ok = None
+            save_code = None
             if flash_save:
-                save_ok = bool(PIO.save_params(arm, 6.0)[0])
+                ok, code = PIO.save_params(arm, 6.0)
+                save_ok = bool(ok)
+                save_code = code
             return {"row": rowres, "glob": glob, "mat": mat,
                     "leaf_ok": leaf_ok, "fre_model_ok": fre_model_ok, "mask_ok": mask_ok,
-                    "save_ok": save_ok}
+                    "save_ok": save_ok, "save_code": save_code}
 
         self._start(i18n.tr("批量下发"), worker, self._sig_batch_done)
 
@@ -1496,7 +1502,8 @@ class ParamsPage(QWidget):
         if res["save_ok"] is True:
             msg += i18n.tr("; 已固化到 Flash")
         elif res["save_ok"] is False:
-            msg += i18n.tr("; 固化失败 (enable 态会返回 0x04 须先失能)")
+            msg += i18n.tr("; 固化失败: {err}",
+                           err=PIO.err_text(res.get("save_code"), cmd=0x25))
         else:
             unsaved = True
             msg += i18n.tr("; ⚠ **未固化** —— 本次改动只在 RAM, 掉电即回退。"

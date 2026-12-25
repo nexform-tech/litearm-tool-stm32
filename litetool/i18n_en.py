@@ -2158,7 +2158,7 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '[ERR] 调参[模型] commit 被拒: {err}{aborted}': '[ERR] Tuning[Model] commit rejected: {err}{aborted}',
  '[ERR] 调参[模型] 读回不一致 {label}: 期望 {want} 实际 {got}': '[ERR] Tuning[Model] read-back mismatch {label}: expected '
                                                    '{want}, got {got}',
- '; 固化失败 (enable 态会返回 0x04 须先失能)': '; persist failed (enabled state returns 0x04; disable first)',
+ '; 固化失败: {err}': '; persist failed: {err}',
  '; ⚠ **未固化** —— 本次改动只在 RAM, 掉电即回退。请勾选『下发后固化到 Flash』重跑, 或点 [固化 Flash…]': '; ⚠ **Not persisted** — changes '
                                                                          'are in RAM only and revert on '
                                                                          'power loss. Tick “Persist to flash '

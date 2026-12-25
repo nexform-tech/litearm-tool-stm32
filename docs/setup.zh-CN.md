@@ -53,7 +53,7 @@ python3 main.py
 QT_QPA_PLATFORM=offscreen python3 -m pytest -q
 ```
 
-预期结果：`826 passed, 13 skipped`（少量 skip 取决于宿主机，例如 `dpkg-deb` 或固件源码树）。
+预期结果：`828 passed, 13 skipped`（少量 skip 取决于宿主机，例如 `dpkg-deb` 或固件源码树）。
 
 然后启动 GUI，选择串口并连接。顶栏会显示固件版本（如 `Litearm1.4.0-7J`），状态指示变绿。
 

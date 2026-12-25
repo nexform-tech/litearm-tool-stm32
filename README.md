@@ -432,7 +432,7 @@ pages no longer create their own threads; everything is `submit`ted to the owner
 ## Tests
 
 ```bash
-python3 -m pytest          # 826 passed, 13 skipped (all offline, no hardware required)
+python3 -m pytest          # 828 passed, 13 skipped (all offline, no hardware required)
 ```
 
 | File | What it guards |

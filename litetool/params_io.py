@@ -33,12 +33,22 @@ ERR_TEXT = {
     0x07: "掩码不符（本会话漏写或写错了 body）",
 }
 
+#: 特定命令的专属文案（同一 code 在不同命令下语义不同）。
+ERR_TEXT_BY_CMD = {
+    (0x25, 0x06): "夹爪串口(SLCAN)正占用总线，参数未写 Flash —— "
+                  "先关闭夹爪串口（断开夹爪页 / 发 C）再保存",
+}
+
 Result = Tuple[bool, Optional[int]]
 
 
-def err_text(code: Optional[int]) -> str:
+def err_text(code: Optional[int], cmd: Optional[int] = None) -> str:
     if code is None:
         return i18n.tr("超时/无应答")
+    if cmd is not None:
+        hit = ERR_TEXT_BY_CMD.get((int(cmd), int(code)))
+        if hit is not None:
+            return i18n.tr(hit)
     return i18n.tr(ERR_TEXT.get(code, f"code 0x{code:02X}"))
 
 

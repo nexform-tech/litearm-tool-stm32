@@ -100,7 +100,8 @@ def test_offline_drops_pending_tasks():
     assert "断线" in str(got[0].error)
 
 
-def test_reconnect_prefers_last_port_then_falls_back(monkeypatch):
+def test_reconnect_retries_only_the_last_port_when_it_is_gone(monkeypatch):
+    """上次的口消失时只重试旧端口，绝不自动拨向枚举到的另一块臂板。"""
     first = FakeArm()
     second = FakeArm(firmware="Litearm9.9-7J")
     calls = []
@@ -122,10 +123,11 @@ def test_reconnect_prefers_last_port_then_falls_back(monkeypatch):
         w.open("p1")
         assert wait_for(lambda: w.state is not None)
         first.silent = True
-        assert wait_for(lambda: w.online and w.arm is second)
-        assert calls[0] == "p1" and calls[1] == "p1", "重连先试上次成功的口"
-        assert "p2" in calls, "上次的口不行时要重新枚举并试唯一的臂口"
-        assert w._port == "p2"
+        assert wait_for(lambda: calls.count("p1") >= 2)
+        time.sleep(0.08)
+        assert "p2" not in calls, "旧端口消失时不得自动连到另一块板"
+        assert not w.online
+        assert w._port == "p1"
     finally:
         w.close()
 
@@ -164,6 +166,7 @@ def test_manual_reconnect_retires_the_old_reconnect_thread(monkeypatch):
         w.open("p1")
         old = w._thread
         assert wait_for(lambda: w.state is not None)
+        w._port = "phantom"          # 模拟上次端口名已变；重连只会重试旧名字
         first.silent = True
         assert wait_for(entered.is_set), "旧线程应已卡在幽灵口的工厂调用里"
 
@@ -229,7 +232,14 @@ def test_candidate_ports_never_fan_out_across_multiple_arm_boards(monkeypatch):
     # 上次的口已不在枚举结果：只重试旧名字，绝不拨向另一块臂板。
     w._port = "/dev/ttyACM9"
     assert w._candidate_ports() == ["/dev/ttyACM9"]
+    # 多块板场景：A 已拔掉、枚举里只剩 B —— 也绝不自动连 B。
+    monkeypatch.setattr("litetool.ports.find_ports", lambda: [
+        {"device": "/dev/ttyACM4", "_rank": 0, "_role": "arm"},
+    ])
+    w._port = "/dev/ttyACM1"
+    assert w._candidate_ports() == ["/dev/ttyACM1"]
     # 上次的口现在被分类成夹爪口：不得进入机械臂候选；多板时也不猜别的板。
+    monkeypatch.setattr("litetool.ports.find_ports", lambda: rows)
     w._port = "/dev/ttyACM2"
     assert w._candidate_ports() == []
     w._port = None
@@ -248,7 +258,7 @@ def test_candidate_ports_without_arm_port_only_keeps_last_port(monkeypatch):
 
 
 def test_candidate_ports_fall_back_to_a_lone_unknown_board_port(monkeypatch):
-    """唯一个板载口且接口号未知（旧驱动/受限平台）沿用 SDK 单口兼容回退。"""
+    """上次端口已不在枚举里时只重试旧名字（不自动拨向剩下的唯一板口）。"""
     w = SdkWorker(arm_factory=lambda port: FakeArm())
     w._port = "/dev/ttyACM1"
     monkeypatch.setattr("litetool.ports.find_ports", lambda: [
@@ -256,7 +266,10 @@ def test_candidate_ports_fall_back_to_a_lone_unknown_board_port(monkeypatch):
         {"device": "/dev/ttyACM2", "_rank": 0, "_role": "unknown"},
         {"device": "/dev/ttyS0", "_rank": 2, "_role": ""},
     ])
-    assert w._candidate_ports() == ["/dev/ttyACM1", "/dev/ttyACM2"]
+    assert w._candidate_ports() == ["/dev/ttyACM1"]
+    # 没有上次端口时，唯一未知板口仍按 SDK 单口兼容回退。
+    w._port = None
+    assert w._candidate_ports() == ["/dev/ttyACM2"]
 
 
 def test_candidate_ports_do_not_use_unknown_when_gripper_is_also_present(monkeypatch):
@@ -277,7 +290,7 @@ def test_candidate_ports_drop_a_last_port_now_classified_as_gripper(monkeypatch)
         {"device": "/dev/ttyACM2", "_rank": 0, "_role": "gripper"},
     ])
     w._port = "/dev/ttyACM2"
-    assert w._candidate_ports() == ["/dev/ttyACM1"]
+    assert w._candidate_ports() == []
     monkeypatch.setattr("litetool.ports.find_ports", lambda: [
         {"device": "/dev/ttyACM2", "_rank": 0, "_role": "gripper"},
     ])

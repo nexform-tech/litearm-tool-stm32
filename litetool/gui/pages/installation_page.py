@@ -564,7 +564,8 @@ class InstallationPage(QWidget):
         if val is True:
             self._set_status("已固化到 Flash（掉电保持）")
         else:
-            self._set_status("固化失败：固件拒绝（须失能；0x04=需先 disable）")
+            self._set_status("固化失败：固件拒绝（0x04=须先失能；"
+                             "0x06=夹爪串口占用，先关闭夹爪串口再保存）")
             self._log(i18n.tr("[ERR] 0x25 PARAM_SAVE 被拒"))
         self._refresh()
 

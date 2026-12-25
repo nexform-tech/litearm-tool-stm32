@@ -527,6 +527,7 @@ def test_close_drops_pending_tasks_and_reconnect_never_runs_them():
                       close_join_s=0.05)
     try:
         w.open()
+        old_thread = w._thread
         running, queued = [], []
         w.grasp(20.0, 30.0, cb=running.append)
         assert first.grasp_started.wait(1.0)
@@ -535,8 +536,8 @@ def test_close_drops_pending_tasks_and_reconnect_never_runs_them():
         assert queued and not queued[0].ok
         assert "断开" in str(queued[0].error)
         first.release.set()
-        assert wait_for(lambda: running)
-        assert not running[0].ok
+        assert wait_for(lambda: not old_thread.is_alive(), timeout=2.0)
+        assert running == [], "旧会话在途任务完成后不得回调进页面"
         # 重连：旧会话排队过的 open_jaws 绝不能在第二只夹爪上执行。
         w.open()
         assert ("open", None) not in second.calls
@@ -555,6 +556,7 @@ def test_go_offline_drops_pending_tasks():
                       close_join_s=0.05)
     try:
         w.open()
+        old_thread = w._thread
         running, queued = [], []
         w.grasp(20.0, 30.0, cb=running.append)
         assert grip.grasp_started.wait(1.0)
@@ -565,7 +567,8 @@ def test_go_offline_drops_pending_tasks():
         assert queued and not queued[0].ok
         assert "离线" in str(queued[0].error)
         grip.release.set()
-        assert wait_for(lambda: running)
+        assert wait_for(lambda: not old_thread.is_alive(), timeout=2.0)
+        assert running == [], "离线后旧在途任务完成不得回调进页面"
         assert "disconnect" in grip.calls
         assert ("open", None) not in grip.calls
     finally:
@@ -602,8 +605,7 @@ def test_reopen_after_join_timeout_retires_the_old_session():
         assert old_thread.is_alive()
         first.release.set()
         assert wait_for(lambda: not old_thread.is_alive(), timeout=2.0)
-        assert wait_for(lambda: running)
-        assert not running[0].ok
+        assert running == [], "旧会话在途任务完成后不得回调到新会话页面"
         assert w.online and w._token is not old_token
         assert first.keepalives == 0, first.calls
     finally:

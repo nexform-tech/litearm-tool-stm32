@@ -1052,6 +1052,7 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '握手超时': 'handshake timeout',
  '没有回包': 'no reply',
  '确认选的是夹爪串口': 'confirm the gripper serial port is selected',
+ '无法初始化串口': 'cannot initialize serial port',
  '无法打开串口': 'cannot open serial port',
  '[WARN] 夹爪停止: ': '[WARN] Gripper stop: ',
  '[ERR] 夹爪停止未完整生效: ': '[ERR] Gripper stop did not fully take effect: ',
@@ -1269,8 +1270,7 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '下发后回读失败 —— 不能确认已生效': 'Read-back after apply failed — cannot confirm it took effect',
  'G(q)：未取到当前姿态，跳过': 'G(q): current pose unavailable, skipped',
  '已固化到 Flash（掉电保持）': 'Persisted to flash (survives power-off)',
- '固化失败：固件拒绝（须失能；0x04=需先 disable）': 'Persist failed: firmware rejected (disable required; 0x04=must disable '
-                                   'first)',
+ '固化失败：固件拒绝（0x04=须先失能；0x06=夹爪串口占用，先关闭夹爪串口再保存）': 'Persist failed: firmware rejected (0x04=must disable first; 0x06=gripper serial owns the bus — close the gripper serial port and retry)',
  ')，与固件 kin.c 同式。改 rpy 会自动重算向量；直接改向量则 rpy 标为「(自定义)」（反向不唯一，不做反解）。': '), same formula as firmware kin.c. '
                                                                    'Changing rpy automatically recomputes '
                                                                    'the vector; if you edit the vector '
@@ -2594,6 +2594,7 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '忙（上一条命令/IK 求解仍在执行）': 'Busy (previous command or IK solve still running)',
  '锁存中，须先 reset 复位（EMERGENCY/单轴故障，重试无效）': 'Latched; reset first (EMERGENCY/single-axis fault, retrying is '
                                          'ineffective)',
+ '夹爪串口(SLCAN)正占用总线，参数未写 Flash —— 先关闭夹爪串口（断开夹爪页 / 发 C）再保存': 'Gripper serial (SLCAN) owns the bus; nothing was written to Flash — close the gripper serial port (disconnect the gripper page / send C) and retry',
  '掩码不符（本会话漏写或写错了 body）': 'Mask mismatch (body missing or wrong in this session)',
  '超时/无应答': 'Timeout/no response',
  'get_ff_vec item 1 读回被拒: {err}': 'get_ff_vec item 1 read-back rejected: {err}',

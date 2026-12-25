@@ -1545,7 +1545,8 @@ class ParamsPage(QWidget):
             ok, code = PIO.save_params(arm, 6.0)
             if ok:
                 return True, i18n.tr("固化成功 (已写 Flash)")
-            return False, i18n.tr("固件拒绝: {err}", err=PIO.err_text(code))
+            return False, i18n.tr("固件拒绝: {err}",
+                                  err=PIO.err_text(code, cmd=0x25))
 
         self._start(i18n.tr("固化到 Flash"), worker, self._sig_saved)
 
@@ -1573,7 +1574,8 @@ class ParamsPage(QWidget):
             ok, code = PIO.reset_factory(arm)
             if ok:
                 return True, i18n.tr("已恢复出厂默认 (Flash 参数已失效)")
-            return False, i18n.tr("固件拒绝: {err}", err=PIO.err_text(code))
+            return False, i18n.tr("固件拒绝: {err}",
+                                  err=PIO.err_text(code, cmd=0x36))
 
         self._start(i18n.tr("恢复出厂"), worker, self._sig_factory_done)
 

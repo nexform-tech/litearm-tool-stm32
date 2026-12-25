@@ -232,7 +232,7 @@ def test_upgrading_locks_connect_and_unlock():
 
 
 def test_upgrade_candidates_prefer_the_hint_then_our_arm_cdc(monkeypatch):
-    """端口名重枚举后会变 —— 上次的口是提示，板载臂口（interface 1）才是"找回来"的依据。"""
+    """旧端口名消失时只重试旧端口；没有提示时才用唯一臂口。"""
     w = _win()
     rows = [{"device": "/dev/ttyACM0", "_ours": False, "_role": ""},
             {"device": "/dev/ttyACM1", "_ours": True, "_role": "arm"},
@@ -240,11 +240,10 @@ def test_upgrade_candidates_prefer_the_hint_then_our_arm_cdc(monkeypatch):
             {"device": "/dev/ttyACM4", "_ours": True, "_role": "unknown"}]
     monkeypatch.setattr("litetool.gui.main_window.ports_mod.find_ports",
                         lambda: rows)
-    assert w._upgrade_candidates("/dev/ttyACM9") == [
-        "/dev/ttyACM9", "/dev/ttyACM1"]
+    assert w._upgrade_candidates("/dev/ttyACM9") == ["/dev/ttyACM9"]
     assert w._upgrade_candidates(None) == ["/dev/ttyACM1"]
-    # 上一次的口现在被分类成夹爪口：不得再进入机械臂候选。
-    assert w._upgrade_candidates("/dev/ttyACM2") == ["/dev/ttyACM1"]
+    # 上一次的口现在被分类成夹爪口：不得再进入机械臂候选，也不猜别的口。
+    assert w._upgrade_candidates("/dev/ttyACM2") == []
     w.close()
 
 
@@ -307,15 +306,14 @@ def test_nav_list_exposes_public_item_and_tooltip_api():
 
 
 def test_upgrade_candidates_fall_back_to_a_lone_unknown_board_port(monkeypatch):
-    """唯一板载口且接口号未知时，升级后重连同样沿用单口兼容回退。"""
+    """无提示时唯一未知板口沿用单口兼容；有旧提示时只重试旧端口名。"""
     w = _win()
     rows = [{"device": "/dev/ttyACM0", "_ours": False, "_role": ""},
             {"device": "/dev/ttyACM2", "_ours": True, "_role": "unknown"}]
     monkeypatch.setattr("litetool.gui.main_window.ports_mod.find_ports",
                         lambda: rows)
     assert w._upgrade_candidates(None) == ["/dev/ttyACM2"]
-    assert w._upgrade_candidates("/dev/ttyACM9") == [
-        "/dev/ttyACM9", "/dev/ttyACM2"]
+    assert w._upgrade_candidates("/dev/ttyACM9") == ["/dev/ttyACM9"]
     w.close()
 
 

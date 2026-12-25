@@ -200,20 +200,15 @@ def arm_reconnect_devices(prefer: Optional[str] = None,
     arm_devs = arm_candidate_devices(rows)
     roles = {str(r["device"]): r.get("_role") for r in rows if r.get("device")}
     p = str(prefer) if prefer else ""
-    if p and p in roles:
-        hint_ok = p in arm_devs
-    else:
-        hint_ok = bool(p)
 
-    if len(arm_devs) > 1:
-        if p and p in arm_devs:
+    if p:
+        if p in arm_devs:
             return [p]
-        if hint_ok and p not in roles:
+        if p not in roles:
+            # 上次的端口已不在枚举结果（拔掉/重启/改名）：只重试旧名字，
+            # 绝不把“唯一剩余的臂口”当成回退 —— 那可能是另一块板。
             return [p]
+        # 上次端口仍在枚举结果但已不是臂候选（夹爪口/其它 USB 口）：不猜。
         return []
-
-    out: List[str] = [p] if hint_ok else []
-    for dev in arm_devs:
-        if dev not in out:
-            out.append(dev)
-    return out
+    # 没有上次端口时，只有唯一一个臂候选才可连（多板不猜）。
+    return arm_devs if len(arm_devs) == 1 else []

@@ -203,6 +203,7 @@ def connect_error_message(err: BaseException) -> str:
             "MI_03），不是机械臂串口（interface 1 / MI_01）")
     # 9) 串口打不开
     if ("无法打开串口" in raw or "无法打开夹爪串口" in raw
+            or "无法初始化串口" in raw
             or ("串口" in raw and "不可用" in raw)
             or "could not open" in low or "cannot open" in low):
         return i18n.tr("无法打开夹爪串口 —— 检查通道名、权限以及是否被占用")
@@ -819,6 +820,11 @@ class GripperWorker:
             error = e
         finally:
             token.busy.clear()
+        # Old-session task finishing after close()/reopen: never deliver its
+        # result into the page/UI of a new session (it could clear the new
+        # session's busy flag or overwrite calibration/summary state).
+        if token is not self._token:
+            return
         res = GripperTaskResult(name, error is None, value=value, error=error)
         if token.interrupted.is_set():
             # 这一条是在途任务，被 stop_now() 中止：不管底层返回什么，都按"已中止"

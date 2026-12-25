@@ -306,12 +306,18 @@ install ST's WinUSB driver for the DFU device.
 - `litearm-tool-stm32_<version>_amd64.deb` — the same bundle under `/opt`, plus a desktop entry and
   a udev rule that grants the logged-in desktop user access (`uaccess`) to the arm CDC port and the
   STM32 DFU bootloader, so there is no `dialout` group and no re-login;
+- `litearm-tool-stm32-<version>-linux-aarch64` — **one self-contained executable** for arm64 Linux
+  (no extension; `chmod +x` before running), built natively on an arm64 runner. No `.deb` and no
+  tar.gz are published for arm64;
 - `litearm-tool-stm32-<version>-windows-x86_64.zip` — the onedir bundle;
 - a `.sha256` sidecar for each artifact.
 
 The package job runs the offline suite before freezing, then installs and starts the `.deb` on the
-build host. The archive is built on Ubuntu 22.04, so its glibc floor is 2.35; the `.deb` declares
-that floor.
+build host. Both Linux builds use Ubuntu 22.04 (x86_64 and arm64 respectively), so their glibc
+floor is 2.35. PyQt5 has no arm64 wheels on PyPI, so the arm64 build takes it from the distribution
+package (`python3-pyqt5`); the executable is still fully self-contained. The arm64 single file
+extracts itself to `/tmp` on every start (a few seconds on first launch), so a host that mounts
+`/tmp` with `noexec` needs the x86_64 bundle or a source install instead.
 
 ## Code organization
 

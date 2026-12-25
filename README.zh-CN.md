@@ -260,11 +260,17 @@ Mesa 软件渲染：帧率低一些，但不需要桌面 OpenGL 驱动。
 - `litearm-tool-stm32_<版本>_amd64.deb` —— 同一份 bundle 装到 `/opt`，外加桌面项和一条 udev
   规则：机械臂 CDC 与 STM32 DFU bootloader 都用 `uaccess` 授权给桌面用户，不用加 `dialout`、
   不用重新登录；
+- `litearm-tool-stm32-<版本>-linux-aarch64` —— arm64 Linux 的**单个自包含可执行文件**
+  （无扩展名，运行前 `chmod +x`），在 arm64 runner 上原生构建。arm64 **不发** `.deb`，
+  也不打 tar.gz；
 - `litearm-tool-stm32-<版本>-windows-x86_64.zip` —— Windows onedir 包；
 - 每个产物一个 `.sha256` 旁文件。
 
-打包 job 先跑离线测试再冻结，然后在构建机上安装并启动 `.deb` 做冒烟。Linux 包在 Ubuntu
-22.04 上构建，glibc 下限 2.35，`.deb` 里声明了这个下限。
+打包 job 先跑离线测试再冻结，然后在构建机上安装并启动 `.deb` 做冒烟。两个 Linux 包都在
+Ubuntu 22.04（分别是 x86_64 与 arm64）上构建，glibc 下限 2.35。PyQt5 在 PyPI 上没有 arm64
+wheel，所以 arm64 构建改用发行版的 `python3-pyqt5`；打出来的文件仍然完全自包含。arm64
+单文件每次启动会先解压到 `/tmp`（首启数秒），`/tmp` 挂 `noexec` 的机器请改用 x86_64 包或
+源码运行。
 
 ## 代码组织
 

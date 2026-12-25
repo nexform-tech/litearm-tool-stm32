@@ -7,6 +7,11 @@
 > DFU 设备 —— 不用加 `dialout` 组，也不用重新登录。下面的 tar.gz 用法适用于其它发行版
 > 或不想装包的情况。
 >
+> **arm64 只发一个可执行文件**（`litearm-tool-stm32-<版本>-linux-aarch64`，无扩展名）：
+> 先 `chmod +x` 再运行。它每次启动会先把自身解压到 `/tmp`（首启数秒）；`/tmp` 挂
+> `noexec` 的机器不能用单文件版。单文件里不含 `presets/`、`templates/` 示例文件；
+> 参数页仍可从任意 yaml 导入/导出。
+>
 > Windows 包用 `packaging\build-windows.ps1` 打出，解压后双击 `litearm-tool.exe`；
 > Windows 10/11 自带 USB CDC 驱动，端口列表为空时装 STM32 VCP 驱动。夹爪仅 Linux，
 > 不在 Windows 包里。
@@ -16,9 +21,14 @@
 ## 一、启动
 
 ```bash
+# x86_64：解包即用（uname -m 为 x86_64）
 tar xzf litearm-tool-stm32-<版本>-linux-x86_64.tar.gz
 cd litearm-tool-stm32-<版本>-linux-x86_64
 ./litearm-tool
+
+# aarch64（arm64）：单个可执行文件，加上执行权限即可
+chmod +x litearm-tool-stm32-<版本>-linux-aarch64
+./litearm-tool-stm32-<版本>-linux-aarch64
 ```
 
 图形界面里直接双击 `litearm-tool` 也可以（若桌面环境询问，选"运行"）。
@@ -31,12 +41,12 @@ cd litearm-tool-stm32-<版本>-linux-x86_64
 
 | 项 | 要求 |
 |---|---|
-| 操作系统 | 64 位 Linux |
+| 操作系统 | 64 位 Linux（x86_64 或 aarch64） |
 | glibc | **≥ 2.35**（Ubuntu 22.04 / Debian 12 及以上；`ldd --version` 可查） |
 | 串口权限 | 当前用户须在 `dialout` 组 —— 见下 |
 
-> glibc 低于 2.35 会报 `GLIBC_2.xx not found` 且无法启动。本包是在 Ubuntu 22.04 上打的，
-> **glibc 上限就是打包机那一版**，换更老的系统需要在更老的机器上重新打包。
+> glibc 低于 2.35 会报 `GLIBC_2.xx not found` 且无法启动。x86_64 与 aarch64 两个包都在
+> Ubuntu 22.04 上打，**glibc 上限就是打包机那一版**，换更老的系统需要在更老的机器上重新打包。
 
 ### 串口权限（首次必做）
 

@@ -5,6 +5,11 @@
 #       --bundle packaging/out/litearm-tool-stm32-0.12.0-linux-x86_64 \
 #       --version 0.12.0 --outdir upload
 #
+# 架构默认从 bundle 目录名推导: `*-linux-x86_64` → amd64, `*-linux-aarch64` → arm64;
+# 推导不出时用本机 `dpkg --print-architecture`。`--arch` 可覆盖。
+# glibc 下限默认从 bundle 里的 ELF 实际引用的最高 `GLIBC_2.x` 读出（在 Ubuntu
+# 22.04 上打是 2.35, 24.04 上是 2.39）；`--glibc` 可覆盖。
+#
 # 这个包只做三件 tar.gz 做不到的事：
 #   * 把 PyInstaller 目录装到 /opt/litearm-tool（不用解压到用户目录）；
 #   * 装一条 udev 规则：机械臂 CDC 用 uaccess（不用加 dialout / 重新登录），
@@ -22,10 +27,11 @@ ICON="$ROOT/packaging/icons/litearm-tool.png"
 BUNDLE=""
 VERSION=""
 OUTDIR=""
-ARCH="${ARCH:-amd64}"
+ARCH="${ARCH:-}"
+GLIBC_MIN="${GLIBC_MIN:-}"
 
 usage() {
-    echo "用法: $0 --bundle <dir> --version <ver> [--outdir <dir>] [--arch <deb-arch>]" >&2
+    echo "用法: $0 --bundle <dir> --version <ver> [--outdir <dir>] [--arch <deb-arch>] [--glibc <2.x>]" >&2
     exit 2
 }
 
@@ -35,6 +41,7 @@ while [ $# -gt 0 ]; do
         --version) VERSION="${2:-}"; shift 2 ;;
         --outdir) OUTDIR="${2:-}"; shift 2 ;;
         --arch) ARCH="${2:-}"; shift 2 ;;
+        --glibc) GLIBC_MIN="${2:-}"; shift 2 ;;
         -h|--help) usage ;;
         *) echo "未知参数: $1" >&2; usage ;;
     esac
@@ -50,9 +57,35 @@ command -v dpkg-deb >/dev/null 2>&1 || { echo "✗ 找不到 dpkg-deb（仅 Linu
 [ -f "$ICON" ] || { echo "✗ 找不到图标: $ICON" >&2; exit 1; }
 
 BUNDLE="$(cd "$BUNDLE" && pwd)"
+
+# ---- 架构：bundle 名 → Debian 架构名 ----
+# 接受 uname 写法，也接受 Debian 写法。
+case "${ARCH:-$(basename "$BUNDLE")}" in
+    *-linux-aarch64|*linux-arm64|arm64|aarch64) ARCH=arm64 ;;
+    *-linux-x86_64|*linux-amd64|x86_64|amd64)   ARCH=amd64 ;;
+    *) ARCH="${ARCH:-$(dpkg --print-architecture)}" ;;
+esac
+
+# ---- glibc 下限：从 bundle 里 ELF 实际引用的最高 GLIBC_2.x 读出 ----
+detect_glibc_min() {
+    # 版本序，不是数值序：`sort -n` 会把 GLIBC_2.9 排在 GLIBC_2.35 之后，
+    # 于是声明一个装得上、跑不起来的 libc6 下限。
+    find "$BUNDLE" -type f -size +64k -print0 2>/dev/null \
+        | xargs -0 -r grep -aoh -E 'GLIBC_2\.[0-9]+' 2>/dev/null \
+        | sed 's/^GLIBC_//' | sort -V | tail -1
+}
+if [ -z "$GLIBC_MIN" ]; then
+    GLIBC_MIN="$(detect_glibc_min)"
+    # 读不出（比如测试用的人造 bundle）时取本机 glibc：不会比打包机更低。
+    [ -n "$GLIBC_MIN" ] || GLIBC_MIN="$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{print $2}')"
+    GLIBC_MIN="${GLIBC_MIN:-2.35}"
+fi
+
 mkdir -p "$OUTDIR"
 OUTDIR="$(cd "$OUTDIR" && pwd)"
 DEB="$OUTDIR/${PKG}_${VERSION}_${ARCH}.deb"
+echo "架构 : $ARCH"
+echo "glibc: >= $GLIBC_MIN"
 
 STAGE="$(mktemp -d)"
 chmod 755 "$STAGE"
@@ -129,7 +162,7 @@ Priority: optional
 Architecture: $ARCH
 Maintainer: Laurence Young <yangdong@nexform.tech>
 Installed-Size: $SIZE_KB
-Depends: libc6 (>= 2.35), libegl1, libgl1, libdbus-1-3, libfontconfig1, libfreetype6, libglib2.0-0, libxkbcommon0, libxkbcommon-x11-0, libxcb1, libxcb-icccm4, libxcb-image0, libxcb-keysyms1, libxcb-randr0, libxcb-render-util0, libxcb-shape0, libxcb-util1, libxcb-xinerama0, libxcb-xkb1
+Depends: libc6 (>= $GLIBC_MIN), libegl1, libgl1, libdbus-1-3, libfontconfig1, libfreetype6, libglib2.0-0, libxkbcommon0, libxkbcommon-x11-0, libxcb1, libxcb-icccm4, libxcb-image0, libxcb-keysyms1, libxcb-randr0, libxcb-render-util0, libxcb-shape0, libxcb-util1, libxcb-xinerama0, libxcb-xkb1
 Homepage: https://github.com/nexform-tech/litearm-tool-stm32
 Description: LiteArm STM32 host tool
  PyQt5 desktop host tool for the LiteArm motion-control firmware: 100 Hz

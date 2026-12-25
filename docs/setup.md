@@ -7,7 +7,8 @@ This guide installs LiteArm Tool STM32, verifies it with the offline test suite,
 ## Prerequisites
 
 - Python 3.9 or newer. CI runs 3.12; the tests also pass on 3.13.
-- `pip` and a C toolchain are not required. The GUI ships as wheels.
+- `pip` and a C toolchain are not required. The GUI ships as wheels (on aarch64
+  Linux PyQt5 comes from the distribution instead — see § 1).
 - A Linux user in the `dialout` group, or root, to open `/dev/ttyACM0`.
 - An arm running firmware `27961a1+` if you need parameter readback (0x2B/0x2C).
 
@@ -28,6 +29,17 @@ pip install -e ../litearm-python
 ```
 
 **Do not** run `pip install -e .` in this repository. The flat layout (`presets/`, `templates/`, `litetool/`) makes setuptools package discovery fail. Tests use `pythonpath = ["."]` from `pyproject.toml` instead.
+
+**On aarch64 Linux, PyQt5 has no PyPI wheels.** Install the distribution package and use a venv that inherits it:
+
+```bash
+sudo apt install python3-venv python3-pyqt5 python3-pyqt5.qtsvg
+python3 -m venv --system-site-packages .venv
+.venv/bin/pip install "litearm-python @ git+https://github.com/nexform-tech/litearm-python.git@0e43a2ffa5de1bdf34bf94360cc8df0b729da157"
+.venv/bin/pip install -r requirements.txt
+```
+
+The venv must use the same Python minor version as the system `python3`, because the apt PyQt5 is built for that one. The published arm64 bundles are self-contained and need none of this.
 
 ## 2. Build
 

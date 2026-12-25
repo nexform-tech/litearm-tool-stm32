@@ -11,7 +11,8 @@
 # 产物：packaging\out\litearm-tool-stm32-<版本>-windows-x86_64\ 与同名 .zip
 #
 # 与 build.sh 的差异：
-#   * 不装 litegrip（仅 Linux / SocketCAN），所以 Windows 包没有夹爪页的可用连接；
+#   * 装 requirements-gripper.txt（litegrip-python[serial]），夹爪与机械臂一样走
+#     板载 CDC 串口（Windows 由 usbser.sys 免驱，不依赖 gs_usb / SocketCAN）；
 #   * PyQt5 的 Windows wheel 自带 Qt 运行库，不需要系统 Qt；
 #   * 本脚本只保证"启动并连上 CDC"，DFU（WinUSB）与 3D OpenGL 的 Windows
 #     验收分别在 #19 / #17 的 PR 里，不以本包为据。
@@ -62,7 +63,7 @@ if (-not (Test-Path $Vpy)) {
 }
 & $Vpy -c "import sys; print('  Python', sys.version.split()[0], sys.executable)"
 
-Say "2/6 装 SDK（非可编辑）+ 运行期依赖 + PyInstaller"
+Say "2/6 装 SDK（非可编辑）+ 运行期依赖 + 夹爪依赖 + PyInstaller"
 if (-not $SdkSrc) { $SdkSrc = Join-Path (Split-Path -Parent $Root) "litearm-python" }
 if (-not (Test-Path (Join-Path $SdkSrc "pyproject.toml"))) {
     throw "找不到 SDK 源码: $SdkSrc（用 -SdkSrc 指定 litearm-python 目录）"
@@ -71,6 +72,10 @@ if (-not (Test-Path (Join-Path $SdkSrc "pyproject.toml"))) {
 & $Vpy -m pip install -q $SdkSrc
 & $Vpy -m pip install -q -r (Join-Path $Root "requirements.txt") pyinstaller pytest
 if ($LASTEXITCODE -ne 0) { throw "依赖安装失败" }
+# 夹爪：litegrip-python[serial]（slcan 串口 transport）+ pyserial 一起随包收进
+# PyInstaller 产物（见 packaging/litearm-tool.spec 的 collect_all("litegrip")）。
+& $Vpy -m pip install -q -r (Join-Path $Root "requirements-gripper.txt")
+if ($LASTEXITCODE -ne 0) { throw "夹爪依赖安装失败（requirements-gripper.txt）" }
 
 Say "3/6 在构建环境里跑全量测试（离线）"
 $oldQpa = $env:QT_QPA_PLATFORM

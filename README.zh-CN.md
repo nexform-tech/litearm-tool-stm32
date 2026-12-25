@@ -5,12 +5,15 @@
 LiteArm 运控固件（`litearm-stm32`，STM32H723）的桌面上位机工具。
 
 **应用层交互一律经 [`litearm-python`](https://github.com/nexform-tech/litearm-python) 完成** ——
-本工具不再自带协议实现，只做界面、意图层安全与调参台账。传输走板载复合 USB 的 CDC 口
-（gs_usb + CDC VCP，VID:PID `1d50:606f` → `/dev/ttyACM0`）。**唯一的例外**是固件升级页：
-STM32 ROM bootloader 是另一个 USB DFU 设备（`0483:DF11`），由 pyusb 直接驱动（见
-[固件升级](#固件升级usb-dfu)）—— 它不是应用层命令，SDK 里也没有对应 API。
+本工具不再自带协议实现，只做界面、意图层安全与调参台账。传输走板载复合 USB 设备
+（VID:PID `1d50:606f`）：机械臂走 CDC 命令口（USB interface 1，Windows 为 `MI_01`，Linux 为
+`/dev/ttyACM*`）；固件 ≥ 1.17.0 另有夹爪专用 CDC 串口（interface 3，Windows `MI_03`，slcan），
+并保留原有 gs_usb 接口（interface 0，Linux `can0`）。旧固件只有机械臂 CDC 与 gs_usb。
+**唯一的例外**是固件升级页：STM32 ROM bootloader 是另一个 USB DFU 设备（`0483:DF11`），
+由 pyusb 直接驱动（见 [固件升级](#固件升级usb-dfu)）—— 它不是应用层命令，SDK 里也没有对应 API。
 
-要求 `litearm-python >= 2.4.0`（固件 1.12.3 的故障详情按需查询）。
+要求 `litearm-python >= 2.6.0`（新增 `usb_interface_number`，用于在固件 ≥ 1.17.0 上区分机械臂与
+夹爪 CDC 口；2.4.0 起支持固件 1.12.3 的故障详情按需查询）。
 
 ## 架构
 
@@ -48,7 +51,7 @@ GUI 主线程 ──submit(fn)──▶ 任务队列 ──▶ SdkWorker 线程 
 | | **关节** | `move_j` / `move_js` / 单关节 `move_mit` / 整臂 `move_mit_all`；实测角实时显示与 [填入当前角]；一键就绪姿态 `[0, 0.5, 0, -1, 0, 0.6, 0]`（按轴数裁剪/补 0）；显式 `movej` 接管。回零与笛卡尔运动结束后，目标框回填最终实测位（关节页自己下发的 `movej` 不会覆盖刚输入的目标） |
 | | **笛卡尔** | 读 TCP / `ik` 求解 / `move_p` / `movel` 直线 / 基座或工具系点动（按住连续、松手停止）/ 受控停止 / 一键就绪姿态（与关节页同一条关节空间 `movej` 路径） |
 | | **零重力** | 拖动示教（保活由 SDK 后台线程维持，本工具不发心跳帧） |
-| | **夹爪** | LiteGrip（仅 Linux）：连接 / 使能 / 张开 / 闭合 / 抓取 / 零力矩停止 / 遥测 / 标定 / 写零 |
+| | **夹爪** | LiteGrip（全平台优先走夹爪 CDC 串口，Linux 也可选 `can0`）：连接 / 使能 / 张开 / 闭合 / 抓取 / 零力矩停止 / 遥测 / 标定 / 写零 |
 | 参数 | **参数表** | 关节级参数与 0x26/0x27/0x28 前馈族：读回 / 编辑下发 / ff_mask / 批量导入导出 / 固化 Flash / 恢复出厂 |
 | | **运动限制** | 逐关节 `speed_limit/vel_max/acc_max/jerk`（0x0D/0x0E，RAM-only；重启回固件默认） |
 | | **调参指南** | 公式与符号映射、读前须知、"症状→建议参数"速查、可展开逐参数详解 |
@@ -193,7 +196,7 @@ SDK 侧是否还在；`tests/test_pages_sdk.py` 会盯住 UI 是否真的接到�
 ## 使用
 
 ```bash
-pip install -e ../litearm-python     # 交互层依赖（>= 2.4.0）
+pip install -e ../litearm-python     # 交互层依赖（>= 2.6.0）
 pip install -r requirements.txt
 python3 main.py                       # 普通用户即可（串口在 dialout 组则无需 root）
 python3 main.py --fake                # 无硬件演示：SDK 假传输，自动接上假设备
@@ -222,12 +225,26 @@ Windows 是 `%LOCALAPPDATA%\litearm-tool\Logs`），单文件 5 MB、保留 5 �
 `LITEARM_TOOL_LOG_DIR` 可改目录。「日志」页读当前文件与备份，所以重启后历史仍在；
 诊断包只附日志路径，不内联内容。
 
-**LiteGrip（可选，仅 Linux）。** 安装 `requirements-gripper.txt`（需要
-`litegrip-python>=1.3.1`），把 SocketCAN 以 1 Mbit/s 拉起
-（`sudo ip link set can0 type can bitrate 1000000; sudo ip link set can0 up`），再进
-「夹爪」页。通道下拉列出内核枚举到的 CAN 接口（`/sys/class/net/*/type` = `ARPHRD_CAN` 280），
-也允许手填未列出的名字。Windows 或未安装 `litegrip-python` 时页面保留但禁用连接并写明原因。
-通道 / CAN ID / MST ID 断开重连后生效；标定决定行程与方向，未标定时 SDK 拒绝运动。
+**LiteGrip（可选，全平台）。** 安装 `requirements-gripper.txt`（需要
+`litegrip-python[serial]>=1.4.0`）；未安装 `litegrip-python` 时页面保留、写明原因并禁用连接。
+固件 ≥ 1.17.0 提供夹爪专用 CDC 串口（USB interface 3：Windows 硬件 ID `MI_03`，Linux 为第二个
+`/dev/ttyACM*`，与机械臂同 VID:PID）。「夹爪」页在所有平台都把它排在首位并默认选中，下拉项
+标注为「夹爪串口（设备名）」。Linux 上随后列出内核枚举到的 SocketCAN 接口
+（`/sys/class/net/*/type` = `ARPHRD_CAN` 280，如 `gs_usb` 提供的 `can0`），可编辑框也允许手填
+未列出的名字。旧固件（< 1.17.0，无夹爪串口）在 Linux 上回退到第一个 CAN 接口。
+
+`can0` 是 Linux 备选入口，需先以 1 Mbit/s 拉起（`sudo ip link set can0 type can bitrate 1000000;
+sudo ip link set can0 up`）。夹爪串口与 `can0` 是同一路 FDCAN1 总线的两个入口，固件只允许
+**一个活动 owner**：用夹爪串口时不要把 `can0` up，`can0` up 时也不要打开夹爪串口。若 `can0`
+已占着总线（包括 NetworkManager 或开机脚本自动拉起），打开夹爪串口会被固件以 BEL 拒绝，报错会
+提示先执行 `ip link set can0 down`；反过来，串口占着 owner 时 `ip link set can0 up` 会失败。
+仅支持经典 CAN 1 Mbit/s 标准帧（不支持 CAN FD、29-bit 扩展帧/远程帧）。主机异常退出未发 `C`
+时，固件会保持 slcan owner，直到重新打开夹爪串口（打开第一条命令就是 `C`）、拔插板子或 USB
+重新枚举。
+
+通道 / CAN ID / MST ID 断开重连后生效；标定决定行程与方向，未标定时 SDK 拒绝运动。默认标定
+文件名随通道字符串走，COM / ttyACM 号在重插后可能变化；需要固定标定时在页面里指定标定文件，
+或设置 `LITEGRIP_CALIB`。
 
 电机使能且空闲时，工作线程每 20 ms 发一帧零力矩 MIT 控制帧。DM4310 在最后一帧控制帧后约
 100 ms 会自锁通信丢失故障（`err = 0x0D`），读状态不算控制帧。任务只有在 SDK 返回值不是
@@ -243,8 +260,11 @@ Windows 是 `%LOCALAPPDATA%\litearm-tool\Logs`），单文件 5 MB、保留 5 �
 `powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build-windows.ps1`。脚本会建干净
 venv、从同级 `litearm-python`（或 `-SdkSrc`）装 SDK、跑离线测试，然后产出
 `packaging\out\litearm-tool-stm32-<版本>-windows-x86_64\` 与同名 zip。Windows 10/11 自带
-USB CDC 驱动；端口列表为空时装 STM32 VCP 驱动。夹爪仅 Linux，不进 Windows 包；DFU（WinUSB）
-与 3D OpenGL 的 Windows 验收分别留在 #19 / #17。
+USB CDC 驱动；端口列表为空时装 STM32 VCP 驱动。脚本同时安装 `requirements-gripper.txt`，包内
+自带 `litegrip-python[serial]` 与 `pyserial`；夹爪在 Windows 上走夹爪 CDC 串口（`MI_03`，
+固件 ≥ 1.17.0），无需额外驱动。机械臂与夹爪 COM 口同 VID:PID，端口列表按 USB 接口号标注
+（机械臂 `MI_01` / 夹爪 `MI_03`），机械臂自动连接/重连只选 `MI_01`，夹爪页默认选 `MI_03`。
+DFU（WinUSB）与 3D OpenGL 的 Windows 验收分别留在 #19 / #17。
 
 Windows 上 3D 视口黑屏（远程桌面 / 虚拟显示器常见）时，把 `config.yaml` 的
 `scene_software_gl` 设为 `true`（或设 `LITEARM_TOOL_SOFTWARE_GL=1`），3D 页会改用 Qt 自带的
@@ -266,6 +286,14 @@ Mesa 软件渲染：帧率低一些，但不需要桌面 OpenGL 驱动。
 打包 job 先跑离线测试再冻结，然后在构建机上安装并启动 `.deb` 做冒烟。Linux 包在 Ubuntu
 22.04 上构建，glibc 下限 2.35，`.deb` 里声明了这个下限。
 
+**双 CDC 固件（≥ 1.17.0）兼容门禁。** 固件 1.17.0 同一 VID:PID 下暴露两个 CDC 口（机械臂
+interface 1 / 夹爪 interface 3）。本工具要求 `litearm-python >= 2.6.0`（USB 接口号识别）；
+夹爪支持要求 `litegrip-python[serial] >= 1.4.0`（slcan 串口 transport），夹爪串口本身需要
+固件 ≥ 1.17.0。其它按 VID:PID 自动选口的包 —— `litearm-cpp`、`litearm-studio`、
+`litearm-ros2`、`litearm-teleop-isomorphic` 内嵌 SDK、以及 `pylitearm_stm32`（固件仓 `tools/`
+使用）—— 必须同步发布匹配版本、显式指定端口，或留在固件 < 1.17.0；否则可能把夹爪 CDC 口
+当成机械臂口。本工具的发布说明必须列出这些最低版本。
+
 ## 代码组织
 
 ```text
@@ -279,7 +307,7 @@ litetool/
   model_io.py           HYY 模型与参数的导入/导出
   hyy_config.py         HYY 配置文件解析
   ports.py              串口枚举（板载 CDC 排最前）
-  gripper.py            LiteGrip 所有者线程（独立线程，SocketCAN；仅 Linux）
+  gripper.py            LiteGrip 所有者线程（独立线程；全平台夹爪 CDC 串口，Linux 可回退 CAN）
   plot_model.py         状态环形缓冲（线程安全, 含实测帧率）
   checks.py             意图层确认（Δq / 位姿幅度；唯一的"安全"模块）
   pose_math.py          点动位姿数学（基座/工具系、rpy ↔ 旋转矩阵）
@@ -406,13 +434,16 @@ python3 -m pytest          # 689 passed（全部离线，无需硬件）
 10. **异常路径**：
    - [ ] 命令执行中快速连点其它按钮 → 提示"忙"，不并发下发
    - [ ] 手动给 move_j 输入极大值 → 日志显示固件 ERR 拒绝，臂不动
-11. **夹爪**（Linux，LiteGrip 接在 `can0`）：
+11. **夹爪**（固件 ≥ 1.17.0：夹爪 CDC 串口；Linux 可选 `can0`）：
+   - [ ] Windows 端口列表出现两个同 VID:PID 的口，分别标注机械臂 CDC（`MI_01`）与夹爪 CDC（`MI_03`）；夹爪页默认选夹爪串口，机械臂自动连接/重连绝不选到夹爪口
+   - [ ] Linux（新固件，有/无 gs_usb）夹爪页默认选夹爪串口；存在 `can0` 时仍可选；无夹爪串口的旧固件回退到 `can0`
+   - [ ] `can0 up` 时连夹爪串口失败，BEL/owner 报错提示先 `ip link set can0 down`；down 后可连；断开夹爪后 `can0 up` 恢复可用
    - [ ] 连接 → 使能 → 空闲 2s：`err` 保持 1，状态灯常亮
    - [ ] 连接 → 使能 → 张开/闭合；遥测显示新的位置、夹持力与温度
    - [ ] 以 20N 抓取 3s → 保持住；[停止 / 释放] 中止在途抓取、把力矩拉到 0 并失能
    - [ ] 制造一次失败动作（张开时挡住手指）→ 日志是带动作名的 `[ERR]`，不是 `[OK]`
    - [ ] [读取标定] 显示行程与安装方向；保存并重新加载标定文件
-   - [ ] Windows（或未安装 `litegrip-python`）时页面写明平台限制并禁用连接
+   - [ ] 未安装 `litegrip-python` 时页面保留、写明原因并禁用连接
    - [ ] 把旧版 `litegrip` 模块放到 `PYTHONPATH` 最前 → 页面仍持续刷新，新鲜度行写明不支持，刷新按钮说明原因
 12. **固件升级**（需测试镜像且臂有支撑）：
    - [ ] 连着应用态：选镜像 → 摘要一致；开始 → 先失能、进 bootloader、显示相位 + 字节
@@ -500,6 +531,13 @@ python3 -m pytest          # 689 passed（全部离线，无需硬件）
 - **1.14.4（2026-12-17）**：`KIN_BENCH` 的 `LINK` 行新增 `rq/rpy/rdrop/raa4/cmu`
   并追加第 3 帧 `LINKS rxs0..rxs6`；工具诊断页展示这些计数，并对只收 2 帧的旧 SDK
   自动补收第 3 帧（旧固件超时后原样返回）。
+- **1.17.0（2026-12-25）**：新增第二组 CDC（interface 3/4），在同一路 FDCAN1 总线上说标准
+  slcan，与 gs_usb `can0` 入口并列，由固件单 owner 门控（同一时刻只能一个入口活动）。机械臂
+  CDC（interface 1/2）与 gs_usb（interface 0）不变，但设备现在有两个 VID:PID `1d50:606f`
+  的端口，机械臂自动发现必须只选 USB interface 1。本工具为此需要 `litearm-python >= 2.6.0`
+  （`usb_interface_number`），夹爪串口 transport 需要 `litegrip-python[serial] >= 1.4.0`。
+  其它上位机包必须同步（或显式指定端口 / 留在旧固件）—— 见上方兼容门禁。旧固件上本工具
+  仍可用，夹爪页回退到 Linux `can0`。
 
 ## 已知边界
 
@@ -517,7 +555,12 @@ python3 -m pytest          # 689 passed（全部离线，无需硬件）
   该调用仍要等原目标收尾 —— 固件已改道，所有者线程在跑完旧等待后才释放。
 - 工具 UI 的固件错误显示是命令名 + 通用码义（`describe`）；逐命令细节在 SDK 异常的
   `err_reason` 消息里（`CommandRejectedError` 的 `str(e)`）。
-- 夹爪仅 Linux，且需要 `litegrip-python>=1.3.1` 与已拉起的 1 Mbit/s SocketCAN 接口；
-  使能中的电机靠 20 ms 一帧的零力矩流保活；`PYTHONPATH` 上另一份缺快照 API 的 `litegrip`
-  模块会让页面按能力降级并写明原因，而不是崩溃。改通道 / CAN ID / MST ID 后需重新连接。
-  零力矩停止不能替代机械臂急停，夹爪链路也不做自动重连。
+- 夹爪支持需要 `litegrip-python[serial]>=1.4.0`（以及 `requirements.txt` 里已有的 `pyserial`）。
+  固件 ≥ 1.17.0 提供夹爪 CDC 串口（interface 3，Windows `MI_03`），Windows 与 Linux 无需
+  gs_usb 即可使用；Linux 也可改用已拉起的 1 Mbit/s SocketCAN 接口，旧固件没有夹爪串口
+  （Linux 回退 `can0`）。仅支持经典 CAN 1 Mbit/s 标准帧。串口与 `can0` 互斥（固件单 owner）；
+  收到 BEL 表示另一入口正占着总线。使能中的电机靠 20 ms 一帧的零力矩流保活；`PYTHONPATH` 上
+  另一份缺快照 API 的 `litegrip` 模块会让页面按能力降级并写明原因，而不是崩溃。改通道 /
+  CAN ID / MST ID 后需重新连接。默认标定文件名随通道字符串走，COM / ttyACM 号变化可能改变
+  默认路径；请显式指定标定文件或设置 `LITEGRIP_CALIB`。零力矩停止不能替代机械臂急停，
+  夹爪链路也不做自动重连。

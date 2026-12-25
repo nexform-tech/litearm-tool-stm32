@@ -8,7 +8,10 @@ dependencies = [
     # [2026-09-14] 必须 >=1.7.0: `arm.model` (动力学模型在线导入) 是 1.7.0 新增的。
     # 装到 1.6.0 环境时 `arm.model` 抛 AttributeError, 而 params_io._call 会把它吞成
     # "超时/无应答" —— 症状与真故障无法区分。
-    "litearm-python>=2.4.0",
+    # [2026-12-25] 必须 >=2.6.0: 新固件（>=1.17.0）同一 VID:PID 下有两个 CDC 口,
+    # 端口按 USB interface 号区分（臂=1 / 夹爪=3）；`usb_interface_number` 是 2.6.0
+    # 新增（2.5.0 没有）, 缺了它臂口识别/端口标注/夹爪串口枚举都会失效。
+    "litearm-python>=2.6.0",
     "pyserial>=3.5",
     "PyQt5>=5.15",
     "pyqtgraph>=0.13",

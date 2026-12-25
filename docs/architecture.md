@@ -61,7 +61,7 @@ Write path: GUI actions submit one command to the worker. The worker serializes 
 
 ## Decisions
 
-- **No SocketCAN.** The firmware owns the motor CAN domain, so the host uses the USB CDC command port.
+- **USB CDC for the arm; gripper serial first, Linux can0 optional.** The firmware owns the motor CAN domain, so the arm uses the USB CDC command port. The gripper uses its own CDC serial port (slcan, USB interface 3, all platforms; firmware ≥ 1.17.0) and Linux may instead use a gs_usb SocketCAN interface (`can0`); the two entries share one CAN bus and are mutually exclusive in firmware.
 - **The firmware is the safety authority.** Duplicating limits in the GUI would create two sources of truth that can disagree.
 - **Single command worker.** One serial port cannot serve concurrent readers safely; serializing commands keeps ACK pairing unambiguous.
 - **Pure-Python catalog.** `param_catalog.py` and `tuning_guide.py` carry no Qt imports so tests, YAML import/export, and the UI use the same definitions.

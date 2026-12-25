@@ -5,9 +5,10 @@ This document maps the capabilities of `litearm-studio` (GitHub `main`, 2026-11-
 the remaining work. It is the deliverable for issue #15 and the capability/migration boundary
 required by planning#18.
 
-Status is as of **2026-11-28**, after the implementation pass through PR #36 and the
-Chinese/English UI work (issue #12). Remaining work is joint zeroing (#20) and hardware
-acceptance on a real arm, gripper, DFU board and Windows CDC.
+Status is as of **2026-12-25**, after the implementation pass through PR #36, the
+Chinese/English UI work (issue #12), and the dual-entry slcan / gripper serial change (firmware
+≥ 1.17.0; `litearm-python >= 2.6.0`, `litegrip-python[serial] >= 1.4.0`). Remaining work is
+joint zeroing (#20) and hardware acceptance on a real arm, gripper, DFU board and Windows CDC.
 
 # Studio → tool capability matrix
 
@@ -25,7 +26,7 @@ acceptance on a real arm, gripper, DFU board and Windows CDC.
 | Cartesian absolute | `movep` | `get_tcp` / `ik` / `move_p`; ready pose through the same joint-space `movej` gate | Delivered |
 | Cartesian jog / straight line / stop | Base/tool jog, `movel`, controlled stop, takeover | Jog + `movel` + controlled stop + explicit `movej` takeover | Delivered, PR #25 |
 | Zero-G hand guiding | Yes | Yes, SDK keep-alive, exit-to-hold | Delivered |
-| LiteGrip gripper | Page, telemetry, calibration, settings (Linux only) | Page + owner thread, telemetry, calibration, zero-torque stop, CAN channel enumeration | Delivered, PR #28/#34 (Linux only; hardware acceptance pending) |
+| LiteGrip gripper | Page, telemetry, calibration, settings (Linux only) | Page + owner thread, telemetry, calibration, zero-torque stop; gripper CDC serial (all platforms, preferred default) or Linux CAN channel enumeration; bundled in Windows build | Delivered, PR #28/#34; gripper serial + Windows bundle in the 2026-12 dual-entry change (firmware ≥ 1.17.0; hardware acceptance pending) |
 | Activation | Page + service client | Same contract, stdlib client | Delivered, PR #18 |
 | USB DFU firmware upgrade | Page + DfuSe engine | DfuSe engine copied verbatim, tool adapter | Delivered, PR #19 (real-board acceptance pending) |
 | Parameters / feed-forward | Per-joint gains and limits | Full catalog, 0x26/0x27/0x28, ff_mask, import/export, flash | Delivered, deeper than studio |
@@ -52,7 +53,7 @@ acceptance on a real arm, gripper, DFU board and Windows CDC.
 | Serial ownership | One owner thread holds the SDK and the port. Jog/stop takeovers are **write-only bypasses**, the same lane class as the emergency stop; they never read the port from the GUI thread. |
 | Activation | Port studio's client contract: license record shape, registration validation, service error codes, consent document. The tool has the only outbound network point. |
 | DFU | The DfuSe engine and image pipeline are copied verbatim from studio/upstream `dfu-flash`. Any timing change goes back upstream first. |
-| Gripper | Port studio's session, calibration and CAN adapter; do not reimplement the gripper protocol. Linux only. |
+| Gripper | Port studio's session, calibration and CAN adapter; do not reimplement the gripper protocol. Gripper CDC serial (slcan, all platforms) is the default; Linux can use SocketCAN (`can0`) as an alternative. |
 | Log schema | Keep studio's OpenTelemetry field names and JSONL layout so `jq`, Loki and Fluent Bit keep working. Do not import FastAPI/WebSocket. |
 | 3D assets | Use `litearm-description` URDF/meshes and studio's decimated/LOD process; no Node/pnpm build chain inside the tool. |
 
@@ -75,7 +76,7 @@ All capabilities in the map are delivered except the rows marked otherwise. What
 | Item | Issue | Depends on | Exit criteria |
 | --- | --- | --- | --- |
 | Joint zero-offset calibration | #20 | Firmware command IDs and persistence | Manual zero + auto approach on hardware |
-| Hardware acceptance | #5, #7, #9, #14, #16 | Real arm, gripper CAN adapter, DFU board, Windows host | Cartesian/jog, gripper, DFU success/cancel/unplug, Windows CDC/DFU; 3D at 60 FPS on target GPU |
+| Hardware acceptance | #5, #7, #9, #14, #16 | Real arm, gripper (CDC serial / CAN adapter), DFU board, Windows host | Cartesian/jog, gripper, DFU success/cancel/unplug, Windows CDC/DFU; 3D at 60 FPS on target GPU |
 
 The implementation pass (PR #21–#36) is merged. Fake mode was split from the 3D work into #33; the
 release pipeline (#35) builds Linux and Windows bundles on every tag; #36 fixed the Windows

@@ -61,7 +61,9 @@ GUI 命令 ──▶ 命令工作线程（每次一条）──▶ Client ──
 
 ## 决策
 
-- **不用 SocketCAN。** 固件独占电机 CAN 域，上位机走 USB CDC 命令口。
+- **机械臂走 USB CDC；夹爪优先串口，Linux 可选 can0。** 固件独占电机 CAN 域，机械臂走 USB CDC
+  命令口。夹爪走自己的 CDC 串口（slcan，USB interface 3，全平台；固件 ≥ 1.17.0），Linux 也可
+  改用 gs_usb 的 SocketCAN 接口（`can0`）；两个入口共用一路 CAN 总线，由固件保证互斥。
 - **固件是安全权威。** 在 GUI 复刻限位会产生两个可能不一致的真源。
 - **单一命令工作线程。** 一个串口无法安全服务并发读线程；串行化命令让 ACK 配对无歧义。
 - **纯 Python 参数目录。** `param_catalog.py` 与 `tuning_guide.py` 不引入 Qt，测试、YAML 导入导出和 UI 共用同一份定义。

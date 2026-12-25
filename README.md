@@ -7,12 +7,16 @@ Desktop host tool for the LiteArm motion-control firmware (`litearm-stm32`, STM3
 **All application-level interaction goes through [`litearm-python`](https://github.com/nexform-tech/litearm-python)** —
 the tool no longer carries its own protocol implementation; it only provides the UI, the
 operator-intent safety layer, and the tuning ledger. Transport is the onboard composite USB
-CDC port (gs_usb + CDC VCP, VID:PID `1d50:606f` → `/dev/ttyACM0`). The **one exception** is the
-firmware upgrade page: the STM32 ROM bootloader is a separate USB DFU device (`0483:DF11`),
-driven directly through pyusb (see [Firmware upgrade](#firmware-upgrade-usb-dfu)); it is not an
-application-level command and has no `litearm-python` API.
+device (VID:PID `1d50:606f`): the arm uses its CDC command port (USB interface 1, Windows
+`MI_01`; `/dev/ttyACM*` on Linux), and on firmware ≥ 1.17.0 the gripper has its own CDC serial
+port (interface 3, Windows `MI_03`, slcan) alongside the existing gs_usb interface (interface 0,
+Linux `can0`). On older firmware only the arm CDC and gs_usb are present. The **one exception**
+is the firmware upgrade page: the STM32 ROM bootloader is a separate USB DFU device
+(`0483:DF11`), driven directly through pyusb (see [Firmware upgrade](#firmware-upgrade-usb-dfu));
+it is not an application-level command and has no `litearm-python` API.
 
-Requires `litearm-python >= 2.4.0` (firmware 1.12.3 fault-detail-on-demand query).
+Requires `litearm-python >= 2.6.0` (adds `usb_interface_number`, used to tell the arm and gripper
+CDC ports apart on firmware ≥ 1.17.0; 2.4.0 added the 1.12.3 fault-detail-on-demand query).
 
 ## Architecture
 
@@ -54,7 +58,7 @@ three navigation groups on the left + a collapsible log at the bottom.
 | | **Joints** | `move_j` / `move_js` / single-joint `move_mit` / whole-arm `move_mit_all`; live measured angles and [Fill from current angles]; one-click ready pose `[0, 0.5, 0, -1, 0, 0.6, 0]` (trimmed/padded to the axis count); explicit `movej` takeover. Target boxes are re-synced to the final measured position after home and Cartesian moves (a joint-page `movej` leaves a freshly typed target untouched) |
 | | **Cartesian** | Read TCP / `ik` solve / `move_p` / `movel` (straight line) / base- or tool-frame jog (hold to run, release to stop) / controlled stop / one-click ready pose (the same joint-space `movej` path as the joint page) |
 | | **Zero-G** | Hand-guiding (keep-alive is maintained by the SDK background thread; this tool sends no heartbeat frames) |
-| | **Gripper** | LiteGrip (Linux only): connect / enable / open / close / grasp / zero-torque stop / telemetry / calibration / write zero |
+| | **Gripper** | LiteGrip (gripper CDC serial on all platforms, or Linux `can0`): connect / enable / open / close / grasp / zero-torque stop / telemetry / calibration / write zero |
 | Tuning | **Parameters** | Joint parameters and the 0x26/0x27/0x28 feed-forward family: read back / edit and send / ff_mask / batch import-export / persist to flash / factory reset |
 | | **Motion limits** | Per-joint `speed_limit / vel_max / acc_max / jerk` (`0x0D/0x0E`, RAM-only; reboot restores firmware defaults) |
 | | **Tuning guide** | Formulas and symbol mapping, read-before-you-start notes, symptom→parameter quick table, expandable per-parameter details |
@@ -229,7 +233,7 @@ from upstream `dfu-flash` and must not be rewritten here).
 ## Usage
 
 ```bash
-pip install -e ../litearm-python     # interaction layer (>= 2.4.0)
+pip install -e ../litearm-python     # interaction layer (>= 2.6.0)
 pip install -r requirements.txt
 python3 main.py                       # a normal user is enough if the port is in the dialout group
 python3 main.py --fake                # no hardware: SDK fake transport, auto-connects
@@ -262,14 +266,32 @@ Structured logs go to `$XDG_STATE_HOME/litearm-tool/tool.jsonl` (`~/.local/state
 `LITEARM_TOOL_LOG_DIR` overrides the directory. The **Logs** page reads the current file and its
 backups, so history survives a restart; diagnostics bundles carry the path, not the contents.
 
-**LiteGrip (optional, Linux only).** Install `requirements-gripper.txt` (it needs
-`litegrip-python>=1.3.1`), bring up SocketCAN at 1 Mbit/s
-(`sudo ip link set can0 type can bitrate 1000000; sudo ip link set can0 up`), then use the
-**Gripper** page. The channel drop-down lists the kernel's CAN interfaces
-(`/sys/class/net/*/type` = `ARPHRD_CAN` 280) and still accepts a typed name that is not listed.
-On Windows or without `litegrip-python` the page stays visible but disabled and states why.
+**LiteGrip (optional, all platforms).** Install `requirements-gripper.txt` (it needs
+`litegrip-python[serial]>=1.4.0`); without `litegrip-python` the page stays visible, states why
+and disables connect. Firmware ≥ 1.17.0 exposes a dedicated gripper CDC serial port (USB
+interface 3: Windows hardware ID `MI_03`, a second `/dev/ttyACM*` on Linux, same VID:PID as the
+arm). The **Gripper** page lists that port first and defaults to it on every platform; entries
+are labelled `Gripper serial (<device>)`. On Linux the list then adds the kernel's SocketCAN
+interfaces (`/sys/class/net/*/type` = `ARPHRD_CAN` 280, e.g. `can0` from `gs_usb`), and the
+editable box still accepts a typed name that is not listed. On firmware older than 1.17.0 (no
+gripper serial port) the page falls back to the first Linux CAN interface.
+
+`can0` is a Linux-only alternative and must be brought up at 1 Mbit/s
+(`sudo ip link set can0 type can bitrate 1000000; sudo ip link set can0 up`). The serial port and
+`can0` are two entries to the same FDCAN1 bus and the firmware allows **one active owner at a
+time**: do not bring `can0` up while using the gripper serial, and do not open the serial while
+`can0` is up. If `can0` already holds the bus (including NetworkManager or a boot script bringing
+it up automatically), opening the gripper serial is rejected with BEL and the error tells you to
+run `ip link set can0 down` first; conversely `ip link set can0 up` fails while the serial holds
+the owner. Only classic CAN at 1 Mbit/s with 11-bit standard frames is supported (no CAN FD, no
+29-bit extended or remote frames). If the host exits without sending `C`, the firmware keeps the
+slcan owner until the serial is reopened (opening sends `C` first), the board is replugged, or USB
+re-enumerates.
+
 Channel / CAN ID / MST ID take effect on reconnect; calibration decides travel and direction, and
-the SDK refuses motion until one is loaded.
+the SDK refuses motion until one is loaded. The default calibration file name follows the channel
+string, so a renumbered COM / ttyACM port can change it; pick an explicit calibration file or set
+`LITEGRIP_CALIB` when that matters.
 
 While the motor is enabled and idle, the worker streams a zero-torque MIT frame every 20 ms. A
 DM4310 otherwise self-locks a communication-loss fault (`err = 0x0D`) about 100 ms after the last
@@ -289,8 +311,12 @@ and one warning in the log names the missing calls.
 from the repository root. It creates a clean venv, installs `litearm-python` from the sibling
 checkout (or `-SdkSrc`), runs the offline suite, then produces
 `packaging\out\litearm-tool-stm32-<version>-windows-x86_64\` and a zip. Windows 10/11 provides the
-USB CDC driver; if the port list is empty, install the STM32 VCP driver. The gripper is Linux-only
-and is not in the Windows bundle. DFU (WinUSB) and 3D OpenGL acceptance remain with #19 / #17.
+USB CDC driver; if the port list is empty, install the STM32 VCP driver. The script also installs
+`requirements-gripper.txt`, so the bundle carries `litegrip-python[serial]` and `pyserial`; the
+gripper works on Windows through its CDC serial port (`MI_03`, firmware ≥ 1.17.0) with no extra
+driver. The arm and gripper COM ports share the same VID:PID; the port list labels them by USB
+interface (`MI_01` arm / `MI_03` gripper), the arm auto-connect only uses `MI_01`, and the
+Gripper page defaults to `MI_03`. DFU (WinUSB) and 3D OpenGL acceptance remain with #19 / #17.
 
 If the 3D viewport stays black on Windows (common over remote desktop or a virtual display), set
 `scene_software_gl: true` in `config.yaml` (or `LITEARM_TOOL_SOFTWARE_GL=1`) to run the 3D page on
@@ -313,6 +339,16 @@ The package job runs the offline suite before freezing, then installs and starts
 build host. The archive is built on Ubuntu 22.04, so its glibc floor is 2.35; the `.deb` declares
 that floor.
 
+**Compatibility gate for dual-CDC firmware (≥ 1.17.0).** Firmware 1.17.0 exposes two CDC ports
+with the same VID:PID (arm interface 1 / gripper interface 3). This tool requires
+`litearm-python >= 2.6.0` (USB interface discovery) and, for gripper support,
+`litegrip-python[serial] >= 1.4.0` (slcan serial transport); the gripper serial port itself needs
+firmware ≥ 1.17.0. Other host packages that select the board by VID:PID — `litearm-cpp`,
+`litearm-studio`, `litearm-ros2`, the vendored SDK in `litearm-teleop-isomorphic`, and
+`pylitearm_stm32` (used by the firmware-repo `tools/`) — must ship a matching release, be given an
+explicit port, or stay on firmware < 1.17.0; otherwise they can auto-select the gripper CDC port
+as the arm. Release notes for this tool must list these minimum versions.
+
 ## Code organization
 
 ```text
@@ -326,7 +362,7 @@ litetool/
   model_io.py           HYY model and parameter import/export
   hyy_config.py         HYY configuration parsing
   ports.py              Port enumeration (onboard CDC first)
-  gripper.py            LiteGrip worker (own thread, SocketCAN; Linux only)
+  gripper.py            LiteGrip worker (own thread; gripper CDC serial all platforms, Linux CAN fallback)
   plot_model.py         Thread-safe state ring buffer (with measured frame rate)
   checks.py             Intent-layer confirmation (Δq / pose magnitude; the only "safety" module)
   pose_math.py          Jog pose math (base/tool frames, rpy ↔ rotation matrix)
@@ -449,13 +485,16 @@ python3 -m pytest          # 689 passed (all offline, no hardware required)
 10. **Abnormal paths**:
    - [ ] Click other buttons rapidly while a command is running → "busy", no concurrent sends
    - [ ] Enter an extreme value for `move_j` → the log shows the firmware ERR rejection, the arm does not move
-11. **Gripper** (Linux, LiteGrip on `can0`):
+11. **Gripper** (firmware ≥ 1.17.0: gripper CDC serial; Linux `can0` optional):
+   - [ ] On Windows the port list shows two ports with the same VID:PID, labelled arm CDC (`MI_01`) and gripper CDC (`MI_03`); the Gripper page defaults to the gripper serial port and arm auto-connect/reconnect never selects the gripper port
+   - [ ] On Linux (new firmware, with or without gs_usb) the Gripper page defaults to the gripper serial port; `can0`, when present, is still selectable; on firmware without a gripper serial port the page falls back to `can0`
+   - [ ] With `can0 up`, connecting the gripper serial fails with a BEL/owner error telling you to run `ip link set can0 down`; after `can0 down` it connects, and releasing the serial lets `can0 up` work again
    - [ ] Connect → enable → leave idle for 2 s: `err` stays 1 and the status LED stays steady
    - [ ] Connect → enable → open/close; telemetry shows fresh position, force and temperatures
    - [ ] Grasp 20 N for 3 s → holds; [Stop / release] aborts the hold, drops the torque and disables the motor
    - [ ] Force a failed action (block the jaws while opening) → the log shows `[ERR]` with the action name, not `[OK]`
    - [ ] [Read calibration] shows travel and mount direction; save and reload a calibration file
-   - [ ] On Windows (or without `litegrip-python`) the page states the platform limit and disables connect
+   - [ ] Without `litegrip-python` the page stays visible, states why and disables connect
    - [ ] Put an older `litegrip` module first on `PYTHONPATH` → the page keeps updating, the freshness row says unsupported, and Refresh states why
 12. **Firmware upgrade** (needs a test image and the arm supported):
    - [ ] Connected arm: select image → the summary matches; start → it disarms, enters the bootloader, shows phase + byte progress, and reconnects with the expected version
@@ -557,6 +596,14 @@ YAML, and the UI). Values follow firmware `params.c` and `flash_store.c apply_lo
   third `LINKS rxs0..rxs6` frame is sent. The Diagnostics page shows these counters, and the tool
   drains the third frame when the installed SDK still reads only two frames (old firmware times
   out and returns the two-frame result unchanged).
+- **1.17.0 (2026-12-25)**: adds a second CDC function (interfaces 3/4) speaking standard slcan on
+  the same FDCAN1 bus as the gs_usb `can0` entry, with a single-owner gate (only one entry active
+  at a time). The arm CDC (interfaces 1/2) and gs_usb (interface 0) are unchanged, but the device
+  now exposes two ports with VID:PID `1d50:606f`; arm auto-discovery must pick USB interface 1.
+  This tool needs `litearm-python >= 2.6.0` for that (`usb_interface_number`) and
+  `litegrip-python[serial] >= 1.4.0` for the gripper serial transport. Other host packages must
+  sync (or be given an explicit port / stay on older firmware) — see the compatibility gate above.
+  On old firmware the tool keeps working and the Gripper page falls back to Linux `can0`.
 
 ## Known limits
 
@@ -581,9 +628,15 @@ YAML, and the UI). Values follow firmware `params.c` and `flash_store.c apply_lo
 - The UI's firmware-error display is the command name + generic code meaning (`describe`); the
   per-command detail is in the SDK exception's `err_reason` message (the `str(e)` of
   `CommandRejectedError`).
-- Gripper support is Linux-only and needs `litegrip-python>=1.3.1` plus a SocketCAN interface
-  already up at 1 Mbit/s. An enabled motor is kept alive with a 20 ms zero-torque frame stream; a
-  different `litegrip` module on `PYTHONPATH` that lacks the snapshot API degrades the page with a
-  stated reason instead of crashing it. Changing channel / CAN ID / MST ID requires a reconnect.
-  The zero-torque stop is not a substitute for the arm's emergency stop, and the gripper link does
-  not auto-reconnect.
+- Gripper support needs `litegrip-python[serial]>=1.4.0` (and `pyserial`, already in
+  `requirements.txt`). Firmware ≥ 1.17.0 exposes the gripper CDC serial port (interface 3, Windows
+  `MI_03`), which works on Windows and Linux without gs_usb; Linux can instead use a SocketCAN
+  interface at 1 Mbit/s, and older firmware has no gripper serial port (Linux falls back to
+  `can0`). Only classic CAN 1 Mbit/s standard frames are supported. The serial port and `can0`
+  are mutually exclusive (one firmware owner); a BEL error means the other entry holds the bus. An
+  enabled motor is kept alive with a 20 ms zero-torque frame stream; a different `litegrip` module
+  on `PYTHONPATH` that lacks the snapshot API degrades the page with a stated reason instead of
+  crashing it. Changing channel / CAN ID / MST ID requires a reconnect. The default calibration
+  file name follows the channel string, so a renumbered COM / ttyACM port can change it; pass an
+  explicit calibration file or set `LITEGRIP_CALIB`. The zero-torque stop is not a substitute for
+  the arm's emergency stop, and the gripper link does not auto-reconnect.

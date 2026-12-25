@@ -71,8 +71,11 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '零重力': 'Zero-G',
  '拖动示教（保活由 SDK 维持）': 'Drag teaching (keep-alive maintained by SDK)',
  '夹爪': 'Gripper',
- '夹爪（仅 Linux）': 'Gripper (Linux only)',
- 'LiteGrip（仅 Linux）：连接/使能/开合/抓取/标定': 'LiteGrip (Linux only): connect/enable/open-close/grasp/calibration',
+ '夹爪（不可用）': 'Gripper (unavailable)',
+ 'LiteGrip：连接/使能/开合/抓取/标定': 'LiteGrip: connect/enable/open-close/grasp/calibration',
+ 'LiteGrip 不可用：{why}': 'LiteGrip unavailable: {why}',
+ '夹爪串口（{device}）': 'Gripper serial ({device})',
+ 'CAN 接口（{name}）': 'CAN interface ({name})',
  '参数表': 'Parameters',
  '关节/前馈参数读写与批量导入导出': 'Read/write joint and feedforward parameters, batch import/export',
  '调参指南': 'Tuning guide',
@@ -955,9 +958,14 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '从应用态起跑': 'Starting from application',
  '校验': 'Verify',
  '擦除': 'Erase',
- '内核枚举到的 CAN 接口；也可以手动输入未列出的名字': 'CAN interfaces enumerated by the kernel; you can also type a name that is '
-                                'not listed',
- '重新枚举 /sys/class/net 里的 CAN 接口': 'Re-enumerate CAN interfaces in /sys/class/net',
+ '已识别的夹爪串口与 CAN 接口；也可以手动输入未列出的通道名': 'Detected gripper serial ports and CAN interfaces; you can also type a '
+                                        'channel name that is not listed',
+ '重新枚举夹爪串口与 CAN 接口': 'Re-scan gripper serial ports and CAN interfaces',
+ '未发现夹爪串口或 CAN 接口；请检查 USB 连接或 CAN 驱动，也可手动输入通道名': 'No gripper serial port or CAN interface found; check the USB '
+                                                        'connection or CAN driver, or type a channel name manually',
+ '无可用通道，可手动输入': 'No channel available — type one manually',
+ '[WARN] 没有可用的夹爪通道；请先选择或手动输入通道名': '[WARN] No gripper channel available; select or type a channel '
+                                            'name first',
  '0 = 自动探测；非 0 时作为状态帧的 master ID': '0 = auto-detect; non-zero sets the master ID for status frames',
  '可选：标定 JSON（留空则用上面的模板/出厂标定）': 'Optional: calibration JSON (leave blank to use the template above / factory '
                                'calibration)',
@@ -2527,7 +2535,6 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '激活服务返回的凭据不可用: {detail}': 'Credential returned by activation service is unusable: {detail}',
  '这不是一份凭据文件（不是 JSON）': 'This is not a credential file (not JSON)',
  '{name} 失败: {err}': '{name} failed: {err}',
- 'LiteGrip 仅支持 Linux（SocketCAN）': 'LiteGrip supports Linux only (SocketCAN)',
  '[OK] 夹爪已连接 {channel} CAN ID=0x{can_id:02X}': '[OK] Gripper connected {channel} CAN ID=0x{can_id:02X}',
  '停止/释放': 'Stop/Release',
  ' · 已失能并中止在途动作': ' · disabled and aborted in-flight motion',

@@ -1,11 +1,12 @@
 """夹爪页 —— LiteGrip 连接、使能、开合/抓取/释放、遥测、标定与设置。
 
-仅 Linux（SocketCAN）。页面自己持有 `GripperWorker`；夹爪的 CAN 链路与机械臂
-串口互不相干，所以本页不参与顶栏的运动解锁，也不占用 `SdkWorker` 的队列。
-急停/释放是**旁路**零力矩帧，不排队等长 `grasp` 走完。
+夹爪优先走板载 CDC 串口（USB interface 3，全平台可用）；旧固件或 Linux 现场
+仍可回退到 SocketCAN CAN 接口（如 can0）。页面自己持有 `GripperWorker`；夹爪
+链路与机械臂串口互不相干，所以本页不参与顶栏的运动解锁，也不占用
+`SdkWorker` 的队列。急停/释放是**旁路**零力矩帧，不排队等长 `grasp` 走完。
 
-平台不支持（Windows）或未安装 `litegrip-python` 时，页面保留但连接按钮禁用，
-并在页头写明原因 —— 不做成"点下去没反应"。
+未安装 `litegrip-python` 时，页面保留但连接按钮禁用，并在页头写明原因 ——
+不做成"点下去没反应"。
 """
 from __future__ import annotations
 
@@ -15,7 +16,8 @@ from PyQt5.QtWidgets import (QComboBox, QFileDialog, QLabel, QLineEdit,
                              QVBoxLayout, QWidget)
 
 from litetool import i18n
-from litetool.gripper import GripperWorker, list_channels
+from litetool.gripper import (GripperWorker, list_channels,
+                              list_serial_channels)
 from litetool.gui.i18n_ui import (TrButton, TrLabel, tr_items, tr_placeholder,
                                   tr_tooltip)
 from litetool.gui.pages.common import group, hint, note, row, spin
@@ -42,17 +44,22 @@ class GripperPage(QWidget):
         self.avail_banner.setVisible(False)
 
         # ---------------- 连接 / 身份 ----------------
-        # 通道默认从内核枚举（/sys/class/net/type == 280）；枚举不到时仍保留 can0，
-        # 也允许手动输入（vcan0、驱动改了名字的 can3 等）。
+        # 通道候选 = 板载夹爪串口（interface 3）+ Linux CAN 接口；串口排前，
+        # 首次默认优先串口。都没有时不硬编码 can0，提示原因并允许手输。
         self.channel = QComboBox()
         self.channel.setEditable(True)
         self.channel.setInsertPolicy(QComboBox.NoInsert)
-        self.channel.setFixedWidth(110)
+        self.channel.setFixedWidth(210)
         tr_tooltip(self.channel,
-                   "内核枚举到的 CAN 接口；也可以手动输入未列出的名字")
+                   "已识别的夹爪串口与 CAN 接口；也可以手动输入未列出的通道名")
         self.btn_channels = TrButton("刷新")
-        tr_tooltip(self.btn_channels, "重新枚举 /sys/class/net 里的 CAN 接口")
+        tr_tooltip(self.btn_channels, "重新枚举夹爪串口与 CAN 接口")
         self.btn_channels.clicked.connect(self._refresh_channels)
+        self.channel_hint = QLabel("")
+        self.channel_hint.setStyleSheet("color:#d8a13a;")
+        self.channel_hint.setWordWrap(True)
+        self.channel_hint.setVisible(False)
+        self._no_channels = True
         self.can_id = spin(1, 127, 8, 1, decimals=0)
         self.mst_id = spin(0, 127, 0, 1, decimals=0)
         tr_tooltip(self.mst_id, "0 = 自动探测；非 0 时作为状态帧的 master ID")
@@ -76,6 +83,7 @@ class GripperPage(QWidget):
                 TrLabel("MST ID"), self.mst_id,
                 TrLabel("安装"), self.mount,
                 self.btn_conn),
+            self.channel_hint,
             row(TrLabel("标定文件"), self.calib_path, self.btn_browse),
             self.conn_lbl,
         )
@@ -176,8 +184,13 @@ class GripperPage(QWidget):
     # ---------------- 外部 ----------------
     @property
     def available(self) -> bool:
-        """本平台/本安装是否具备夹爪能力（主窗口据此在导航上标注 Linux only）。"""
+        """是否具备夹爪能力（`litegrip-python` 是否可导入）。"""
         return bool(self._avail)
+
+    @property
+    def unavailable_reason(self) -> str:
+        """不可用的原因（已按当前界面语言翻译）；可用时为空串。"""
+        return i18n.tr(self._why) if self._why else ""
 
     def set_log(self, fn):
         self._log_fn = fn
@@ -195,32 +208,96 @@ class GripperPage(QWidget):
             self._log_fn(str(msg))
 
     # ---------------- 连接 ----------------
-    def _refresh_channels(self):
-        """重新枚举 CAN 接口；保留用户已经选/手填的通道。
+    def _current_channel(self) -> str:
+        """解析下拉当前值：选中项用 userData，手输文本用 currentText。
 
-        枚举为空时保留 can0 作为可见的兜底 —— 机器没起 CAN 时，操作员至少能看到
-        默认值，而不是一个空下拉框。
+        可编辑 QComboBox 在用户直接敲字时仍保留旧的 currentIndex/currentData，
+        所以只有文本与当前项标签一致时才信任 userData。
         """
-        cur = self.channel.currentText().strip()
-        found = list_channels()
+        text = self.channel.currentText().strip()
+        idx = self.channel.currentIndex()
+        if idx >= 0 and self.channel.currentText() == self.channel.itemText(idx):
+            data = self.channel.itemData(idx)
+            if data is not None and str(data).strip():
+                return str(data).strip()
+        return text
+
+    def _is_manual_channel(self) -> bool:
+        idx = self.channel.currentIndex()
+        if idx < 0:
+            return bool(self.channel.currentText().strip())
+        if self.channel.currentText() != self.channel.itemText(idx):
+            return True
+        return self.channel.itemData(idx) is None
+
+    def _find_channel_item(self, channel: str) -> int:
+        for i in range(self.channel.count()):
+            data = self.channel.itemData(i)
+            if data is not None and str(data).strip() == channel:
+                return i
+        return -1
+
+    def _render_channel_hint(self) -> None:
+        if self._no_channels:
+            self.channel_hint.setText(i18n.tr(
+                "未发现夹爪串口或 CAN 接口；请检查 USB 连接或 CAN 驱动，"
+                "也可手动输入通道名"))
+            self.channel_hint.setVisible(True)
+            self.channel.lineEdit().setPlaceholderText(
+                i18n.tr("无可用通道，可手动输入"))
+        else:
+            self.channel_hint.setText("")
+            self.channel_hint.setVisible(False)
+            self.channel.lineEdit().setPlaceholderText("")
+
+    def _refresh_channels(self):
+        """重新枚举夹爪串口与 CAN 接口，保留已选/手输的通道。
+
+        串口（USB interface 3）排在 CAN 接口之前。首次或当前值为空时默认
+        第一个夹爪串口，没有串口（旧固件）才回退第一个 CAN 接口。两者都没有
+        时不硬编码 can0，只显示原因并允许手动输入。
+        """
+        cur = self._current_channel()
+        manual = self._is_manual_channel()
+        serials = [str(d) for d in (list_serial_channels() or []) if d]
+        cans = [str(n) for n in (list_channels() or []) if n]
+
         self.channel.blockSignals(True)
         self.channel.clear()
-        for name in found:
-            self.channel.addItem(name)
-        if cur and cur not in found:
+        for dev in serials:
+            self.channel.addItem(i18n.tr("夹爪串口（{device}）", device=dev), dev)
+        for name in cans:
+            self.channel.addItem(i18n.tr("CAN 接口（{name}）", name=name), name)
+
+        idx = -1
+        if cur and cur in serials + cans:
+            idx = self._find_channel_item(cur)
+        elif cur and manual:
+            # 手输的名字保留在列表中：刷新不能把手打的值吞掉。
             self.channel.addItem(cur)
-        if self.channel.count() == 0:
-            self.channel.addItem("can0")
-        idx = self.channel.findText(cur) if cur else 0
-        self.channel.setCurrentIndex(idx if idx >= 0 else 0)
+            idx = self.channel.count() - 1
+        if idx < 0 and self.channel.count():
+            idx = 0        # 首个串口优先；无串口时就是首个 CAN 接口
+        if idx >= 0:
+            self.channel.setCurrentIndex(idx)
+        else:
+            self.channel.setCurrentIndex(-1)
+            self.channel.setEditText("")
         self.channel.blockSignals(False)
+
+        self._no_channels = self.channel.count() == 0
+        self._render_channel_hint()
 
     def _toggle_connect(self):
         if self._worker.online:
             self._worker.close()
             self._refresh()
             return
-        top = self.channel.currentText().strip() or "can0"
+        top = self._current_channel()
+        if not top:
+            self._log(i18n.tr(
+                "[WARN] 没有可用的夹爪通道；请先选择或手动输入通道名"))
+            return
         try:
             self._worker.open(
                 channel=top,
@@ -359,6 +436,7 @@ class GripperPage(QWidget):
             state=i18n.tr("已标定") if v['calibrated'] else i18n.tr("未标定")))
 
     def retranslate(self) -> None:
+        self._refresh_channels()      # 下拉标签/提示按新语言重写，选择保持不变
         self._render_avail()
         self._render_conn(bool(self._worker.online))
         self._render_calib()

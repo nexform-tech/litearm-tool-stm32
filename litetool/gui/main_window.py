@@ -124,6 +124,7 @@ class MainWindow(QMainWindow):
         i18n.set_language(self._target_language)
         i18n_ui.retranslate_all()
         self.nav.retranslate()
+        self._render_gripper_nav()
         # 静态控件已由登记表重写；动态/目录类文案由各页按状态重写一遍
         # （参数行标题、调参指南 HTML、授权同意书…）。
         for page in self.pages.values():
@@ -229,13 +230,14 @@ class MainWindow(QMainWindow):
         self._add_page("cart", "笛卡尔", "get_tcp / ik / move_p",
                        CartPage())
         self._add_page("zerog", "零重力", "拖动示教（保活由 SDK 维持）", ZeroGPage())
-        # Windows 包不装 litegrip：导航项直接把限制写在名字上，别让用户点进去
-        # 才发现连接按钮是灰的（issue #44）。
+        # 未安装 litegrip 时导航项就直接写明不可用，别让用户点进去才发现
+        # 连接按钮是灰的（issue #44）；不再标注平台限制 —— 串口夹爪全平台可用。
         gripper_page = GripperPage(self._settings)
         self._add_page("gripper",
-                       "夹爪" if gripper_page.available else "夹爪（仅 Linux）",
-                       "LiteGrip（仅 Linux）：连接/使能/开合/抓取/标定",
+                       "夹爪" if gripper_page.available else "夹爪（不可用）",
+                       "LiteGrip：连接/使能/开合/抓取/标定",
                        gripper_page)
+        self._render_gripper_nav()
         self._add_page("params", "参数表", "关节/前馈参数读写与批量导入导出",
                        ParamsPage())
         self._add_page("motion", "运动限制",
@@ -412,6 +414,7 @@ class MainWindow(QMainWindow):
         """
         i18n_ui.retranslate_all()
         self.nav.retranslate()
+        self._render_gripper_nav()
         for page in self.pages.values():
             hook = getattr(page, "retranslate", None)
             if callable(hook):
@@ -668,14 +671,30 @@ class MainWindow(QMainWindow):
             self.unlock_cb.setEnabled(True)
             self._apply_online(self.worker.online, i18n.tr("升级结束"))
 
+    def _render_gripper_nav(self):
+        """导航里的夹爪 tooltip 按当前语言/可用性重写（缺失时写明原因）。"""
+        page = self.pages.get("gripper")
+        item = self.nav._items.get("gripper")
+        if page is None or item is None:
+            return
+        if page.available:
+            item.setToolTip(0, i18n.tr("LiteGrip：连接/使能/开合/抓取/标定"))
+        else:
+            item.setToolTip(0, i18n.tr("LiteGrip 不可用：{why}",
+                                       why=page.unavailable_reason))
+
     def _upgrade_candidates(self, hint: str | None) -> list:
-        """升级后重连候选：上次的端口 → 板载 CDC。端口名重枚举后会变，所以必须发现。"""
+        """升级后重连候选：上次的端口 → 板载臂口（interface 1）。
+
+        端口名重枚举后会变，所以必须发现；同 VID:PID 的夹爪口（interface 3）
+        绝不进入机械臂候选。
+        """
         out: list = []
         if hint:
             out.append(hint)
         try:
             for row in ports_mod.find_ports():
-                if row.get("_ours") and row["device"] not in out:
+                if row.get("_role") == "arm" and row["device"] not in out:
                     out.append(row["device"])
         except Exception:  # noqa: BLE001 - 枚举失败不该让重连直接放弃
             pass

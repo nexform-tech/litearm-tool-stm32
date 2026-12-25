@@ -539,17 +539,17 @@ def test_page_disables_motion_until_busy_clears(app):
         page.shutdown()
 
 
-def test_page_reports_unavailable_platform(app):
-    worker = FakeWorker(available=(False, "LiteGrip 仅支持 Linux（SocketCAN）"))
+def test_page_reports_unavailable_install(app):
+    worker = FakeWorker(available=(False, "litegrip-python: No module named 'litegrip'"))
     page = _page(worker)
     try:
         assert not page.btn_conn.isEnabled()
         assert "不可用" in page.conn_lbl.text()
         # 原因必须顶在页头（issue #44）：小灰字在连接组底部，读起来像按钮坏了。
         assert not page.avail_banner.isHidden()
-        assert "Linux" in page.avail_banner.text()
+        assert "litegrip-python" in page.avail_banner.text()
         # 用户最先点的是灰按钮本身，它自己的 tooltip 也要说明原因。
-        assert "Linux" in page.btn_conn.toolTip()
+        assert "litegrip-python" in page.btn_conn.toolTip()
     finally:
         page.shutdown()
 
@@ -600,14 +600,14 @@ def test_page_hides_the_unavailable_banner_when_supported(app):
 def test_page_retranslates_the_unavailable_banner(app):
     from litetool import i18n
 
-    worker = FakeWorker(available=(False, "LiteGrip 仅支持 Linux（SocketCAN）"))
+    worker = FakeWorker(available=(False, "litegrip-python: No module named 'litegrip'"))
     page = _page(worker)
     try:
         try:
             i18n.set_language("en")
             page.retranslate()
             assert "unavailable" in page.avail_banner.text().lower()
-            assert "Linux" in page.avail_banner.text()
+            assert "litegrip-python" in page.avail_banner.text()
             assert "Unavailable" in page.btn_conn.toolTip()
         finally:
             i18n.set_language("zh")
@@ -615,30 +615,98 @@ def test_page_retranslates_the_unavailable_banner(app):
         page.shutdown()
 
 
-def test_nav_marks_the_gripper_page_linux_only_when_unavailable(monkeypatch, app):
-    """Windows 包不含 litegrip：导航项就要写明限制，而不是等用户点进去猜。"""
+def test_nav_gripper_title_has_no_linux_only_when_available(monkeypatch, app):
     from litetool import settings
     from litetool.gui.main_window import MainWindow
 
-    monkeypatch.setattr("litetool.gripper.availability",
-                        lambda: (False, "LiteGrip 仅支持 Linux（SocketCAN）"))
+    monkeypatch.setattr("litetool.gripper.availability", lambda: (True, ""))
     window = MainWindow(settings.Settings.load(None))
     try:
         item = window.nav._items["gripper"]
-        assert "仅 Linux" in item.text(0), item.text(0)
+        assert item.text(0) == "夹爪", item.text(0)
+        assert "仅 Linux" not in item.text(0)
+        assert "仅 Linux" not in item.toolTip(0)
+        assert "LiteGrip" in item.toolTip(0)
     finally:
         window.close()
+
+
+def test_nav_gripper_shows_unavailable_reason_when_litegrip_missing(
+        monkeypatch, app):
+    from litetool import i18n, settings
+    from litetool.gui.main_window import MainWindow
+
+    reason = "litegrip-python: No module named 'litegrip'"
+    monkeypatch.setattr("litetool.gripper.availability", lambda: (False, reason))
+    window = MainWindow(settings.Settings.load(None))
+    try:
+        item = window.nav._items["gripper"]
+        assert "仅 Linux" not in item.text(0), item.text(0)
+        assert "不可用" in item.text(0)
+        assert reason in item.toolTip(0)
+        try:
+            i18n.set_language("en")
+            window.retranslate()
+            assert "unavailable" in item.text(0).lower()
+            assert "unavailable" in item.toolTip(0).lower()
+            assert reason in item.toolTip(0)
+        finally:
+            i18n.set_language("zh")
+    finally:
+        window.close()
+
+
+def test_page_lists_serial_and_can_and_prefers_gripper_serial(monkeypatch, app):
+    monkeypatch.setattr("litetool.gui.pages.gripper_page.list_channels",
+                        lambda: ["can0"])
+    monkeypatch.setattr("litetool.gui.pages.gripper_page.list_serial_channels",
+                        lambda: ["COM5"])
+    worker = FakeWorker()
+    page = _page(worker)
+    try:
+        items = [page.channel.itemText(i) for i in range(page.channel.count())]
+        data = [page.channel.itemData(i) for i in range(page.channel.count())]
+        assert items == ["夹爪串口（COM5）", "CAN 接口（can0）"]
+        assert data == ["COM5", "can0"]
+        assert page.channel.currentText() == "夹爪串口（COM5）"
+        assert page.channel.currentData() == "COM5"
+        assert page.channel_hint.isHidden()
+        page._toggle_connect()
+        assert worker.calls[0][1]["channel"] == "COM5"
+    finally:
+        page.shutdown()
+
+
+def test_page_defaults_to_can_when_old_firmware_has_no_gripper_serial(
+        monkeypatch, app):
+    monkeypatch.setattr("litetool.gui.pages.gripper_page.list_channels",
+                        lambda: ["can0"])
+    monkeypatch.setattr("litetool.gui.pages.gripper_page.list_serial_channels",
+                        lambda: [])
+    worker = FakeWorker()
+    page = _page(worker)
+    try:
+        items = [page.channel.itemText(i) for i in range(page.channel.count())]
+        assert items == ["CAN 接口（can0）"]
+        assert page.channel.currentData() == "can0"
+        page._toggle_connect()
+        assert worker.calls[0][1]["channel"] == "can0"
+    finally:
+        page.shutdown()
 
 
 def test_page_populates_the_channel_dropdown(monkeypatch, app):
     monkeypatch.setattr("litetool.gui.pages.gripper_page.list_channels",
                         lambda: ["can1", "vcan0"])
+    monkeypatch.setattr("litetool.gui.pages.gripper_page.list_serial_channels",
+                        lambda: [])
     worker = FakeWorker()
     page = _page(worker)
     try:
         items = [page.channel.itemText(i) for i in range(page.channel.count())]
-        assert items == ["can1", "vcan0"]
-        assert page.channel.currentText() == "can1"
+        assert items == ["CAN 接口（can1）", "CAN 接口（vcan0）"]
+        assert page.channel.currentText() == "CAN 接口（can1）"
+        assert page.channel.currentData() == "can1"
         page.channel.setCurrentText("vcan0")
         page._toggle_connect()
         assert worker.calls[0][1]["channel"] == "vcan0"
@@ -646,12 +714,33 @@ def test_page_populates_the_channel_dropdown(monkeypatch, app):
         page.shutdown()
 
 
-def test_page_channel_falls_back_to_can0(monkeypatch, app):
+def test_page_with_no_channels_shows_a_readable_reason(monkeypatch, app):
     monkeypatch.setattr("litetool.gui.pages.gripper_page.list_channels",
                         lambda: [])
-    page = _page(FakeWorker())
+    monkeypatch.setattr("litetool.gui.pages.gripper_page.list_serial_channels",
+                        lambda: [])
+    worker = FakeWorker()
+    page = _page(worker)
     try:
-        assert page.channel.currentText() == "can0"
+        assert page.channel.count() == 0
+        assert page.channel.currentText() == ""
+        assert not page.channel_hint.isHidden()
+        assert "未发现" in page.channel_hint.text()
+        assert "手动" in page.channel_hint.text()
+        assert "手动" in page.channel.lineEdit().placeholderText()
+        # 没有通道时点连接不能拿空/假通道去开，也不能崩。
+        page._toggle_connect()
+        assert worker.calls == []
+        assert "没有可用的夹爪通道" in page.log_view.toPlainText()
+        # 手输仍然可用：通道重新出现后提示收起。
+        page.channel.setCurrentText("COM7")
+        monkeypatch.setattr("litetool.gui.pages.gripper_page.list_serial_channels",
+                            lambda: ["COM7"])
+        page._refresh_channels()
+        assert page.channel.currentData() == "COM7"
+        assert page.channel_hint.isHidden()
+        page._toggle_connect()
+        assert worker.calls[-1][1]["channel"] == "COM7"
     finally:
         page.shutdown()
 
@@ -660,13 +749,38 @@ def test_refreshing_channels_keeps_a_typed_name(monkeypatch, app):
     found = ["can0"]
     monkeypatch.setattr("litetool.gui.pages.gripper_page.list_channels",
                         lambda: list(found))
-    page = _page(FakeWorker())
+    monkeypatch.setattr("litetool.gui.pages.gripper_page.list_serial_channels",
+                        lambda: [])
+    worker = FakeWorker()
+    page = _page(worker)
     try:
         page.channel.setCurrentText("vcan0")
         found[:] = ["can0", "can1"]
         page._refresh_channels()
         assert page.channel.currentText() == "vcan0"
+        assert page.channel.currentData() is None
         items = [page.channel.itemText(i) for i in range(page.channel.count())]
-        assert items == ["can0", "can1", "vcan0"]
+        assert items == ["CAN 接口（can0）", "CAN 接口（can1）", "vcan0"]
+        page._toggle_connect()
+        assert worker.calls[0][1]["channel"] == "vcan0"
+    finally:
+        page.shutdown()
+
+
+def test_refreshing_channels_preserves_a_valid_selection(monkeypatch, app):
+    cans = ["can0", "can1"]
+    monkeypatch.setattr("litetool.gui.pages.gripper_page.list_channels",
+                        lambda: list(cans))
+    monkeypatch.setattr("litetool.gui.pages.gripper_page.list_serial_channels",
+                        lambda: [])
+    page = _page(FakeWorker())
+    try:
+        page.channel.setCurrentIndex(page.channel.findData("can1"))
+        # 之后即使夹爪串口出现，用户已选的可用通道也不能被默认值抢走。
+        monkeypatch.setattr("litetool.gui.pages.gripper_page.list_serial_channels",
+                            lambda: ["COM5"])
+        page._refresh_channels()
+        assert page.channel.currentData() == "can1"
+        assert page.channel.currentText() == "CAN 接口（can1）"
     finally:
         page.shutdown()

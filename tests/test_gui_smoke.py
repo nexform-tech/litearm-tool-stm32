@@ -231,17 +231,18 @@ def test_upgrading_locks_connect_and_unlock():
     w.close()
 
 
-def test_upgrade_candidates_prefer_the_hint_then_our_cdc(monkeypatch):
-    """端口名重枚举后会变 —— 上次的口是提示，板载 CDC 才是"找回来"的依据。"""
+def test_upgrade_candidates_prefer_the_hint_then_our_arm_cdc(monkeypatch):
+    """端口名重枚举后会变 —— 上次的口是提示，板载臂口（interface 1）才是"找回来"的依据。"""
     w = _win()
-    rows = [{"device": "/dev/ttyACM0", "_ours": False},
-            {"device": "/dev/ttyACM1", "_ours": True},
-            {"device": "/dev/ttyACM2", "_ours": True}]
+    rows = [{"device": "/dev/ttyACM0", "_ours": False, "_role": ""},
+            {"device": "/dev/ttyACM1", "_ours": True, "_role": "arm"},
+            {"device": "/dev/ttyACM2", "_ours": True, "_role": "gripper"},
+            {"device": "/dev/ttyACM3", "_ours": True, "_role": "arm"}]
     monkeypatch.setattr("litetool.gui.main_window.ports_mod.find_ports",
                         lambda: rows)
     assert w._upgrade_candidates("/dev/ttyACM9") == [
-        "/dev/ttyACM9", "/dev/ttyACM1", "/dev/ttyACM2"]
-    assert w._upgrade_candidates(None) == ["/dev/ttyACM1", "/dev/ttyACM2"]
+        "/dev/ttyACM9", "/dev/ttyACM1", "/dev/ttyACM3"]
+    assert w._upgrade_candidates(None) == ["/dev/ttyACM1", "/dev/ttyACM3"]
     w.close()
 
 

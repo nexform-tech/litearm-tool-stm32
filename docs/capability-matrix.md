@@ -17,7 +17,7 @@ joint zeroing (#20) and hardware acceptance on a real arm, gripper, DFU board an
 | Capability | litearm-studio | litearm-tool-stm32 | Status |
 | --- | --- | --- | --- |
 | USB CDC connect / port pick | Yes | Yes, onboard CDC first | Delivered |
-| Link loss recovery | Yes, daemon state machine | Automatic redial (last port, then enumerated candidates, backoff) | Delivered, PR #24 |
+| Link loss recovery | Yes, daemon state machine | Automatic redial of the last port only (never switches boards; backoff) | Delivered, PR #24 |
 | 100 Hz state stream | 50 Hz broadcast | 100 Hz owner-thread feed + status hook | Delivered |
 | Live plot | Yes | 100 Hz ring buffer, 30 Hz redraw, per-joint selection | Delivered |
 | Machine control | Enable / disable / reset / clear faults / global speed | Same + home / park / read state / reset reason | Delivered |

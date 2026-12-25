@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import sys
+import time
 
 from PyQt5.QtCore import QLocale, QTimer, Qt
 from PyQt5.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame,
@@ -60,6 +61,33 @@ _SPEED_SYNC_BLOCKED_MODES = frozenset(
     {"MOVE_J", "MOVE_P", "MOVE_JS", "MOVE_MIT", "MIT_ALL", "ZERO_G", "EMERGENCY"})
 
 
+
+
+def _arm_connect_error_text(err: BaseException, port: str = "") -> str:
+    """Translate common arm connect failures into an actionable zh/en message."""
+    detail = i18n.safe_detail(err)
+    if detail and not (i18n.language() == "en" and i18n.has_chinese(detail)):
+        return detail if not port or port in detail else f"{port}: {detail}"
+    raw = str(err or "")
+    low = raw.lower()
+    if "get_firmware" in raw or "无应答" in raw or "超时" in raw or "timed out" in low:
+        return i18n.tr(
+            "连接 {port} 无应答 —— 检查端口是否正确、线缆/USB 及设备是否停在 bootloader",
+            port=port or "?")
+    if "打开串口" in raw or "could not open" in low or "permission" in low or "access is denied" in low:
+        return i18n.tr(
+            "无法打开串口 {port} —— 检查端口名、权限（Linux dialout）或是否被其它程序占用",
+            port=port or "?")
+    try:
+        t = pa.describe_exc(err, locale=i18n.sdk_locale())
+        if t and t.title and not (i18n.language() == "en" and i18n.has_chinese(t.title)):
+            return f"{t.title} ({port})" if port else t.title
+    except Exception:  # noqa: BLE001 - old SDK
+        pass
+    return i18n.tr("连接失败（{kind}）—— 请查看日志获取详情",
+                   kind=type(err).__name__)
+
+
 class MainWindow(QMainWindow):
     def __init__(self, settings, parent=None, *, log_dir=None,
                  arm_factory=None, fake: bool = False, prefs=None,
@@ -94,6 +122,7 @@ class MainWindow(QMainWindow):
         self._speed_sync_still = 0
         self._n = 0
         self._connected = False
+        self._last_connect_done = 0.0
         self._upgrading = False          # 固件升级中：连接/解锁一律禁用
         self._last_port: str | None = None
         self._log_tail: list = []       # 诊断包用：最近 200 行
@@ -144,6 +173,10 @@ class MainWindow(QMainWindow):
 
         self._log(i18n.tr("[INFO] LiteArm Tool STM32 —— 交互层经 litearm；"
                           "硬防护权威仍在固件"))
+        if getattr(ports_mod, "usb_interface_number", None) is None:
+            self._log(i18n.tr(
+                "[WARN] 已安装的 litearm-python 过旧（缺少 usb_interface_number，"
+                "需 >=1.8.0）：无法区分复合 USB 的机械臂/夹爪 CDC 口，请升级 SDK"))
         if self._fake:
             self.setWindowTitle("LiteArm Tool STM32 — FAKE")
             self._log(i18n.tr("[INFO] --fake 模式：SDK 假传输，不连接真实串口"))
@@ -373,6 +406,8 @@ class MainWindow(QMainWindow):
         fw.set_log(self._log)
         fw.set_worker(self.worker)
         fw.set_upgrading_cb(self._set_upgrading)
+        if hasattr(fw, "set_pre_upgrade_cb"):
+            fw.set_pre_upgrade_cb(self._prepare_gripper_for_upgrade)
         fw.reconnect_requested.connect(self._reconnect_after_upgrade)
         self.nav.navigated.connect(self._on_page_changed)
         self.pages["settings"].language_changed.connect(self._on_language_changed)
@@ -473,7 +508,7 @@ class MainWindow(QMainWindow):
             return
         superseded = isinstance(getattr(res, "error", None),
                                 getattr(pa, "MotionSupersededError", ()))
-        err = None
+        err = res.error if (not res.ok and not superseded) else None
         if not res.ok and not superseded:
             self._last_exc = res.error
             self._last_fault_axis = None
@@ -560,6 +595,9 @@ class MainWindow(QMainWindow):
 
     def _toggle_connect(self):
         if self._connected:
+            # Ignore the tail click of a double-click queued while open() blocked.
+            if time.monotonic() - self._last_connect_done < 0.35:
+                return
             self._disconnect()
             return
         port = self._current_device()
@@ -568,10 +606,13 @@ class MainWindow(QMainWindow):
                                 i18n.tr("未发现串口设备，请检查 USB 连接。"))
             return
         self.btn_conn.setEnabled(False)
-        self._last_port = port
+        prev_last = self._last_port
         try:
             self.worker.open(port)
+            self._last_port = port
+            self._last_connect_done = time.monotonic()
         except Exception as e:  # noqa: BLE001 - SDK 的连接期异常都在这提示
+            self._last_port = prev_last
             self._log(i18n.tr("[ERR] 连接失败: {err}", err=e),
                       category="session",
                       event="session.connect.failed", fields={"reason": str(e)})
@@ -588,7 +629,7 @@ class MainWindow(QMainWindow):
             except Exception:  # noqa: BLE001 - 连接失败提示不该再炸一次
                 hint = ""
             QMessageBox.critical(self, i18n.tr("连接失败"),
-                                 f"{i18n.safe_detail(e) or i18n.tr('未知错误')}{hint}")
+                                 f"{_arm_connect_error_text(e, port)}{hint}")
             self._apply_online(False, str(e))
         finally:
             self.btn_conn.setEnabled(not self._upgrading)
@@ -600,15 +641,18 @@ class MainWindow(QMainWindow):
                   event="session.disconnected", fields={"reason": "用户断开"})
 
     def _on_online(self, ok: bool, why: str):
-        # 升级期间我们自己会 close 掉 worker（设备交出 CDC）。那条离线信号如果
-        # 比重连成功后的在线信号**晚**到，会把界面从"已接回"拉回离线 —— 所以要丢掉
-        # 这种过期的 False（判据是 worker 此刻确实在线）。
-        if self._upgrading and not ok and self.worker.online:
+        # Stale cross-thread signals: ignore an online/offline event that
+        # contradicts the worker's actual current state.
+        if ok and not self.worker.online:
+            return
+        if not ok and self.worker.online:
             return
         self._apply_online(ok, why)
 
     def _on_reconnect(self, attempt: int, why: str):
         """自动重连的每次尝试 —— 顶栏必须说"正在重连"，不能只留一个"离线"。"""
+        if self.worker.online or self._upgrading:
+            return
         self.dot.setText(i18n.tr("● 重连中({n})", n=attempt))
         self.dot.setStyleSheet("color:#ffd166;font-weight:bold;")
         self.fw_lbl.setText(i18n.tr("固件: —"))
@@ -654,6 +698,34 @@ class MainWindow(QMainWindow):
         self._apply_busy()
 
     # ================= 固件升级（USB DFU） =================
+    def _prepare_gripper_for_upgrade(self):
+        """Stop and close an online gripper before the board enters DFU.
+
+        Entering the ROM bootloader permanently stops FDCAN1; leaving a gripper
+        enabled would lose its 100 ms keepalive and drop the payload.  Fail
+        closed: if the gripper cannot be stopped cleanly, refuse the upgrade.
+        """
+        gpage = self.pages.get("gripper")
+        worker = getattr(gpage, "_worker", None) if gpage is not None else None
+        if worker is None or not getattr(worker, "online", False):
+            return True, ""
+        self._log(i18n.tr("[INFO] 升级前停止并断开夹爪（进入 DFU 会停止 FDCAN1）"),
+                  category="session", event="session.upgrade.gripper_stop")
+        try:
+            ok, why = worker.stop_now()
+        except Exception as e:  # noqa: BLE001
+            ok, why = False, str(e)
+        if not ok:
+            return False, i18n.tr(
+                "已连接的夹爪无法安全停止/失能（{why}）；请先在夹爪页松开并断开，再升级",
+                why=why)
+        try:
+            worker.close()
+        except Exception as e:  # noqa: BLE001 - close failure must not enter DFU
+            return False, i18n.tr("关闭夹爪链路失败（{err}）；请先手动断开夹爪再升级",
+                                  err=e)
+        return True, ""
+
     def _set_upgrading(self, active: bool):
         """升级期间锁死连接/解锁入口 —— 设备在 bootloader 里，普通命令一律不可达。"""
         active = bool(active)
@@ -710,10 +782,10 @@ class MainWindow(QMainWindow):
         last = ""
         for port in self._upgrade_candidates(hint or self._last_port):
             try:
-                self._last_port = port
                 self.worker.open(port)
+                self._last_port = port
             except Exception as e:  # noqa: BLE001 - 设备还没回来是预期结局
-                last = f"{port}: {type(e).__name__}: {e}"
+                last = f"{port}: {_arm_connect_error_text(e, port)}"
                 self._log(i18n.tr("[WARN] 升级后重连失败 {detail}", detail=last))
                 continue
             self._refresh_ports()

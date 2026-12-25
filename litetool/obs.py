@@ -167,9 +167,9 @@ class _JsonlFormatter(logging.Formatter):
 
 def _tool_version() -> str:
     try:
-        from importlib.metadata import version
-        return version("litearm-tool-stm32")
-    except Exception:  # noqa: BLE001 - 未安装/元数据缺失都回退
+        from litetool._version import tool_version
+        return tool_version() or "dev"
+    except Exception:  # noqa: BLE001
         return "dev"
 
 

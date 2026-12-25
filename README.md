@@ -16,7 +16,7 @@ is the firmware upgrade page: the STM32 ROM bootloader is a separate USB DFU dev
 it is not an application-level command and has no `litearm-python` API.
 
 Requires `litearm-python >= 1.8.0` (adds `usb_interface_number`, used to tell the arm and gripper
-CDC ports apart on firmware ≥ 1.17.0; 2.4.0 added the 1.12.3 fault-detail-on-demand query).
+CDC ports apart on firmware ≥ 1.17.0; the 1.8.0 SDK line includes the 1.12.3 fault-detail-on-demand query).
 
 ## Architecture
 
@@ -256,10 +256,11 @@ window to the front and exits. The lock is a local socket (`QLocalServer`), so a
 up by the next launch. The second process shows a short message explaining why it is exiting.
 
 **Link recovery.** If the status stream goes silent or raises a transport error, the tool declares
-the link offline and retries automatically: the last port first, then every enumerated candidate,
-with exponential backoff (0.5 s → 5 s). Commands still queued from the old link are dropped, and
-the motion unlock is never restored. Clicking **Disconnect** stops the retries — a deliberate user
-action is not overridden by auto-reconnect.
+the link offline and retries automatically with exponential backoff (0.5 s → 5 s). Safety first:
+it retries only the last port name (never switches to another enumerated arm board); if the port
+was renamed by re-enumeration, reconnect manually. Commands queued on the old link are dropped,
+and the motion unlock is never restored. Clicking **Disconnect** stops the retries — a deliberate
+user action is not overridden by auto-reconnect. The gripper link does not auto-reconnect.
 
 Structured logs go to `$XDG_STATE_HOME/litearm-tool/tool.jsonl` (`~/.local/state/...` by default;
 `%LOCALAPPDATA%\litearm-tool\Logs` on Windows), 5 MB per file with five rotated backups.
@@ -447,7 +448,7 @@ python3 -m pytest          # 828 passed, 13 skipped (all offline, no hardware re
 | `test_fault_display.py` | Fallback when an older firmware leaves `fault_reason` empty |
 | `test_fault_page.py` | Faults-page layout and all 7 axes on one screen |
 | `test_diagnostics.py` | Error-code text and the diagnostics bundle |
-| `test_gui_smoke.py` | Build and layout regression (3 navigation groups, 16 pages, 1J bench, motion pages locked by default) |
+| `test_gui_smoke.py` | Build and layout regression (3 navigation groups, 18 pages, 1J bench, motion pages locked by default) |
 | `test_scene_model.py` | URDF parse / STL / FK; vendored model has 9 links, 7 joints, >100k triangles |
 | `test_scene_controller.py` | 100 Hz state → 60 Hz display smoothing (no steps; long gaps snap) |
 | `test_activation.py` | Activation client: license parsing / registration validation / service-error mapping / internal channel token (incl. studio's config-path override); **no network** |
@@ -470,7 +471,7 @@ python3 -m pytest          # 828 passed, 13 skipped (all offline, no hardware re
    - [ ] Choose the port in the top bar → connect → the status dot turns green "● Online" and the firmware version appears
    - [ ] The persistent status strip shows mode=INIT, frame rate ≈ 100 Hz and dropped frames ≈ 0 (the raw seq is on the Machine page under [Read status GET_STATUS])
    - [ ] The overview table shows q/dq/tau/temperature/err per joint; unplug the serial cable → red "● Offline", all command buttons disabled
-   - [ ] After the unplug the top bar shows `● Reconnecting (n)`; replug → it reconnects and stays motion-locked; any command queued before the unplug was dropped
+   - [ ] After the unplug the top bar shows `● Reconnecting (n)`; replug → it reconnects on the same port (and stays motion-locked); if the port name changed, reconnect manually; any command queued before the unplug was dropped
    - [ ] Press the emergency stop while disconnected → it must clearly say "emergency stop NOT sent", never "disabled"
 2. **Plot**: the overview scrolls with the state; the J1–J7 channel checkboxes switch traces; "Freeze" pauses and "Clear" redraws; [Enlarge plot] collapses the state table. **Send one `movej` and confirm the plot keeps updating during the motion** (state hook).
 2b. **3D**: after connecting, open the 3D page → the model matches the overview q; no 20 Hz stepping during motion/drag; unplug the serial cable → the frame freezes with a notice; 1J bench → empty state; iso/front/side/tool presets and grid/axes toggles work.
@@ -527,7 +528,7 @@ The read commands `0x24` / `0x2B` / `0x2C` require firmware 1.5.x (parameter rea
 | Global scalars | `0x28` items 1..8 + 11 + 17,18 + 32..34 | `0x2C` | Includes payload_mass/gravity/friction_model/drag_db/hold_kp_gain; item 10 removed in 1.12.0; 32..34=1.14.3 watchdog/fb_stale/status_rate |
 | ff_mask | `0x27` u32 | `0x2C` item 9 | Checkbox group |
 | Factory reset | `0x36` param_reset (requires disabled) | — | Confirmation |
-| Persist | `0x25` param_save (requires disabled) | — | Confirmation |
+| Persist | `0x25` param_save (requires disabled; rejected with `ERR{0x25,0x06}` while a CAN entry — gripper SLCAN serial or `can0`/gs_usb — owns the bus) | — | Confirmation |
 
 ⚠ **Exact 1.14.3 item sets** (the tool displays what the board actually supports; it does not
 guess from a local whitelist):
@@ -618,6 +619,10 @@ YAML, and the UI). Values follow firmware `params.c` and `flash_store.c apply_lo
   `litegrip-python[serial] >= 1.4.0` for the gripper serial transport. Other host packages must
   sync (or be given an explicit port / stay on older firmware) — see the compatibility gate above.
   On old firmware the tool keeps working and the Gripper page falls back to Linux `can0`.
+  `0x25` parameter save is rejected with `ERR{0x25,0x06}` while either CAN entry owns the bus
+  (close the gripper serial / send `C`, or `ip link set can0 down` first). Entering DFU (`0x15`)
+  is likewise rejected while the gripper SLCAN port owns the bus; the tool stops and closes an
+  online gripper before starting an upgrade.
 
 ## Known limits
 
@@ -625,8 +630,9 @@ YAML, and the UI). Values follow firmware `params.c` and `flash_store.c apply_lo
   pushes at 100 Hz and there is no ACKed state stream.
 - Plot data enters the ring buffer at the full 100 Hz (the last `plot_window_s`); redraw runs at
   30 Hz without decimation.
-- No automatic reconnect: reconnect manually after going offline (connecting retracts the motion
-  unlock).
+- Arm reconnect retries only the last port name (never switches to another board); if the port
+  was renamed, reconnect manually. The gripper link needs manual reconnect after going offline
+  (connecting retracts the motion unlock).
 - The Parameters page always has 7 joint columns (`param_catalog.NUM_JOINTS`). On a 1J bench only
   J1 is readable; J2..J7 show "—", are locked for editing, and are excluded from sends (the
   firmware has one joint and the SDK's `_check_idx` rejects the rest).

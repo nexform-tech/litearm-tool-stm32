@@ -554,19 +554,23 @@ class InstallationPage(QWidget):
         if not self._confirm_disabled(i18n.tr("固化到 Flash（0x25）")):
             self._refresh()
             return
-        self._start(i18n.tr("固化到 Flash"), lambda arm: PIO.save_params(arm)[0],
+        self._start(i18n.tr("固化到 Flash"), lambda arm: PIO.save_params(arm, 6.0),
                     self.sig_save_done)
 
     def _on_save_done(self, val):
         if val is None:
             self._refresh()
             return
-        if val is True:
+        if isinstance(val, tuple) and len(val) == 2:
+            ok, code = bool(val[0]), val[1]
+        else:
+            ok, code = bool(val), None
+        if ok:
             self._set_status("已固化到 Flash（掉电保持）")
         else:
-            self._set_status("固化失败：固件拒绝（0x04=须先失能；"
-                             "0x06=夹爪串口占用，先关闭夹爪串口再保存）")
-            self._log(i18n.tr("[ERR] 0x25 PARAM_SAVE 被拒"))
+            txt = PIO.err_text(code, cmd=0x25)
+            self._set_status("固化失败：{err}", err=txt)
+            self._log(i18n.tr("[ERR] 0x25 PARAM_SAVE 被拒: {err}", err=txt))
         self._refresh()
 
 

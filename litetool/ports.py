@@ -107,49 +107,62 @@ def find_ports() -> List[Dict[str, object]]:
                if accepts_windows_map(usb_interface_number) else None)
     rows = []
     for p in ports:
-        dev = getattr(p, "device", None)
-        if not dev:
-            continue
-        desc = (getattr(p, "description", None) or "").strip()
-        vid = getattr(p, "vid", None)
-        pid = getattr(p, "pid", None)
-        ours = (vid == USB_VID and pid == USB_PID)
-        if ours:
+        # One malformed/broken port object must not take down enumeration
+        # (attribute access, formatting, etc.).
+        try:
+            dev = getattr(p, "device", None)
+            if not dev:
+                continue
+            desc = (getattr(p, "description", None) or "").strip()
+            vid = getattr(p, "vid", None)
+            pid = getattr(p, "pid", None)
             try:
-                iface: Optional[int] = probe_usb_interface(
-                    usb_interface_number, p, win_map)
-            except Exception:  # noqa: BLE001 - 探测失败按接口未知处理
+                serial = (getattr(p, "serial_number", None) or "").strip()
+            except Exception:  # noqa: BLE001 - optional metadata
+                serial = ""
+            ours = (vid == USB_VID and pid == USB_PID)
+            if ours:
+                try:
+                    iface: Optional[int] = probe_usb_interface(
+                        usb_interface_number, p, win_map)
+                except Exception:  # noqa: BLE001 - 探测失败按接口未知处理
+                    iface = None
+                if iface == _ARM_INTERFACE:
+                    role = "arm"
+                    base = i18n.tr("✔ LiteArm STM32（机械臂 CDC · MI_01）— {desc}",
+                                   desc=desc or dev)
+                elif iface == _GRIPPER_INTERFACE:
+                    role = "gripper"
+                    base = i18n.tr("✔ LiteArm STM32（夹爪 CDC · MI_03）— {desc}",
+                                   desc=desc or dev)
+                else:
+                    role = "unknown"
+                    base = i18n.tr("✔ LiteArm STM32（板载 CDC）— {desc}",
+                                   desc=desc or dev)
+                # Include device + unique serial so multiple boards / unknown
+                # roles are distinguishable in the dropdown.
+                label = f"{base} · {dev}" + (f" [{serial}]" if serial else "")
+                rank = 0
+            elif vid is not None:
                 iface = None
-            if iface == _ARM_INTERFACE:
-                role = "arm"
-                label = i18n.tr("✔ LiteArm STM32（机械臂 CDC · MI_01）— {desc}",
-                                desc=desc or dev)
-            elif iface == _GRIPPER_INTERFACE:
-                role = "gripper"
-                label = i18n.tr("✔ LiteArm STM32（夹爪 CDC · MI_03）— {desc}",
-                                desc=desc or dev)
+                role = ""
+                vid_pid = (f"{vid:04X}:{pid:04X}" if pid is not None
+                           else f"{vid:04X}")
+                label = i18n.tr("{desc}（VID:PID {vid_pid}）— {dev}",
+                                desc=desc or i18n.tr("USB 串口"),
+                                vid_pid=vid_pid, dev=dev)
+                rank = 1
             else:
-                role = "unknown"
-                label = i18n.tr("✔ LiteArm STM32（板载 CDC）— {desc}",
-                                desc=desc or dev)
-            rank = 0
-        elif vid is not None:
-            iface = None
-            role = ""
-            vid_pid = (f"{vid:04X}:{pid:04X}" if pid is not None
-                       else f"{vid:04X}")
-            label = i18n.tr("{desc}（VID:PID {vid_pid}）— {dev}",
-                            desc=desc or i18n.tr("USB 串口"),
-                            vid_pid=vid_pid, dev=dev)
-            rank = 1
-        else:
-            # 没有 VID/PID 的是内核占位节点（典型是 ttyS0..31），不是 USB 设备
-            iface = None
-            role = ""
-            label = i18n.tr("{dev}（系统串口，非 USB）", dev=dev)
-            rank = 2
-        rows.append({"device": dev, "description": label, "_ours": ours,
-                     "_rank": rank, "_interface": iface, "_role": role})
+                # 没有 VID/PID 的是内核占位节点（典型是 ttyS0..31），不是 USB 设备
+                iface = None
+                role = ""
+                label = i18n.tr("{dev}（系统串口，非 USB）", dev=dev)
+                rank = 2
+            rows.append({"device": str(dev), "description": label, "_ours": ours,
+                         "_rank": rank, "_interface": iface, "_role": role,
+                         "_serial": serial})
+        except Exception:  # noqa: BLE001 - skip a broken port row
+            continue
     # 板载口最前（JLink 等其它 USB 串口不得抢占首位），板载里臂口在前、
     # 接口号未知的板载口其次（旧固件/探测失败时唯一候选按臂口处理），
     # 夹爪口再次，系统占位节点垫底
@@ -188,10 +201,9 @@ def arm_reconnect_devices(prefer: Optional[str] = None,
     """机械臂重连/升级候选（安全优先，绝不猜别的板）。
 
     规则（没有 USB 序列号身份匹配时）：
-    * 有上次端口时：仅当它仍在枚举结果里且角色是臂口（或唯一未知板口）才返回它；
-      它若已改名为夹爪口/其它 USB 口，返回空；它若已不在枚举结果（拔掉、重连改名），
-      只重试旧名字，**不**自动回退到枚举到的“唯一剩余臂口” —— 那可能是另一块板；
-      因此 ttyACM/COM 改名后需操作员手动重连选择新端口（安全失败，不会连错板）。
+    * 有上次端口时：只要它没有被明确判成夹爪口，就只重试上次端口名（含角色未知、
+      非板载串口或已从枚举结果消失）；绝不自动回退到枚举到的其它臂口，避免多板
+      台架上误连另一块板。端口改名后需操作员手动重连选择新端口。
     * 没有上次端口时：仅当枚举结果里恰有一个臂候选（含唯一未知板口兼容回退）才返回它，
       多块臂板时返回空。
     """
@@ -204,11 +216,11 @@ def arm_reconnect_devices(prefer: Optional[str] = None,
     if p:
         if p in arm_devs:
             return [p]
-        if p not in roles:
-            # 上次的端口已不在枚举结果（拔掉/重启/改名）：只重试旧名字，
-            # 绝不把“唯一剩余的臂口”当成回退 —— 那可能是另一块板。
-            return [p]
-        # 上次端口仍在枚举结果但已不是臂候选（夹爪口/其它 USB 口）：不猜。
-        return []
+        if roles.get(p) == "gripper":
+            return []
+        # Unknown role (macOS / old SDK / restricted sysfs), non-board USB
+        # serial, or a vanished/renamed port: retry only the old name.  Never
+        # fall back to another enumerated board.
+        return [p]
     # 没有上次端口时，只有唯一一个臂候选才可连（多板不猜）。
     return arm_devs if len(arm_devs) == 1 else []

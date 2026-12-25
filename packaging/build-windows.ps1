@@ -18,7 +18,7 @@
 #     验收分别在 #19 / #17 的 PR 里，不以本包为据。
 param(
     [string]$PythonLauncher = "py",
-    [string]$PythonVersion = "-3.14",
+    [string]$PythonVersion = "-3.12",
     # CI 里用 actions/setup-python 的解释器建 venv；给了它就不再走 py 启动器。
     [string]$PythonExe = "",
     # 发布构建用 tag 的版本；留空时回落到 pyproject.toml。
@@ -51,15 +51,24 @@ Write-Host "输出目录  : $OutDir"
 Say "1/6 备好干净 venv"
 $Venv = Join-Path $OutDir "build-venv"
 $Vpy = Join-Path $Venv "Scripts\python.exe"
-if (-not (Test-Path $Vpy)) {
-    if ($PythonExe) {
-        & $PythonExe -m venv $Venv
-    } else {
-        & $PythonLauncher $PythonVersion -m venv $Venv
-    }
-    if ($LASTEXITCODE -ne 0) {
-        throw "建 venv 失败（$PythonExe / $PythonLauncher $PythonVersion）"
-    }
+# Always rebuild the venv: reusing it leaks stale packages/interpreters into
+# the release bundle.
+Remove-Item -Recurse -Force $Venv -ErrorAction SilentlyContinue
+if ($PythonExe) {
+    & $PythonExe -m venv $Venv
+} else {
+    & $PythonLauncher $PythonVersion -m venv $Venv
+}
+if ($LASTEXITCODE -ne 0) {
+    throw "建 venv 失败（$PythonExe / $PythonLauncher $PythonVersion）"
+}
+$oldEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+& $Vpy -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)"
+$pyVerCode = $LASTEXITCODE
+$ErrorActionPreference = $oldEap
+if ($pyVerCode -ne 0) {
+    throw "需要 Python >= 3.10；当前解释器不满足: $Vpy"
 }
 & $Vpy -c "import sys; print('  Python', sys.version.split()[0], sys.executable)"
 
@@ -99,11 +108,21 @@ try {
     else { $env:QT_QPA_PLATFORM = $oldQpa }
 }
 
+if (-not $Version) {
+    $Version = (Select-String -Path (Join-Path $Root "pyproject.toml") `
+        -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+}
+$Version = $Version.TrimStart('v')
+
 Say "4/6 PyInstaller 构建（onedir）"
 $Dist = Join-Path $OutDir "dist"
 $Work = Join-Path $OutDir "build"
 Remove-Item -Recurse -Force $Dist, $Work -ErrorAction SilentlyContinue
 $Log = Join-Path $OutDir "pyinstaller-windows.log"
+$VersionFile = Join-Path $OutDir "build_version.txt"
+Set-Content -Path $VersionFile -Value $Version -Encoding ASCII
+$oldVersionEnv = $env:LITEARM_BUILD_VERSION_FILE
+$env:LITEARM_BUILD_VERSION_FILE = $VersionFile
 # PyInstaller 把 INFO 写到 stderr；PowerShell 会把它包成 NativeCommandError，
 # 在 ErrorActionPreference=Stop 下直接中断。这里只看退出码。
 $oldEap = $ErrorActionPreference
@@ -113,6 +132,11 @@ $ErrorActionPreference = "Continue"
     (Join-Path $Root "packaging\litearm-tool.spec") *> $Log
 $pyiCode = $LASTEXITCODE
 $ErrorActionPreference = $oldEap
+if ($null -eq $oldVersionEnv) {
+    Remove-Item Env:LITEARM_BUILD_VERSION_FILE -ErrorAction SilentlyContinue
+} else {
+    $env:LITEARM_BUILD_VERSION_FILE = $oldVersionEnv
+}
 if ($pyiCode -ne 0) {
     Write-Host "构建失败，日志尾部：" -ForegroundColor Red
     Get-Content $Log -Tail 30
@@ -121,17 +145,16 @@ if ($pyiCode -ne 0) {
 Write-Host "  日志: $Log"
 
 Say "5/6 组装交付目录"
-if (-not $Version) {
-    $Version = (Select-String -Path (Join-Path $Root "pyproject.toml") `
-        -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
-}
-$Version = $Version.TrimStart('v')
 $Bundle = "litearm-tool-stm32-$Version-windows-x86_64"
 $Stage = Join-Path $OutDir $Bundle
 Remove-Item -Recurse -Force $Stage -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Path $Stage | Out-Null
 Copy-Item -Recurse -Force (Join-Path $Dist "litearm-tool\*") $Stage
 Copy-Item (Join-Path $Root "config.yaml") $Stage
+foreach ($lic in @("LICENSE", "THIRD_PARTY_NOTICES.md")) {
+    $lp = Join-Path $Root $lic
+    if (Test-Path $lp) { Copy-Item $lp $Stage }
+}
 foreach ($d in @("presets", "templates", "docs")) {
     $src = Join-Path $Root $d
     if (Test-Path $src) { Copy-Item -Recurse -Force $src $Stage }

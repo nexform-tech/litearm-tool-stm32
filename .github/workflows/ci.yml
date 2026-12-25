@@ -34,7 +34,7 @@ jobs:
 
       - name: Install
         # litearm-python is not on PyPI; pin the release that provides
-        # `usb_interface_number` plus the 2.x fault-detail / error-description API.
+        # `usb_interface_number` plus the 1.x fault-detail / error-description API.
         # RELEASE PREREQUISITE: requires litearm-python >=1.8.0 / the v1.8.0 tag
         # (published from feat/cdc-interface-port) to exist before this pin resolves.
         # The project is not pip-installable on this branch (flat layout), so tests

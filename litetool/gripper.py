@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import queue
 import re
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -160,21 +161,31 @@ def connect_error_message(err: BaseException) -> str:
         return i18n.tr(
             '缺少 pyserial —— 运行 `pip install "litegrip-python[serial]"`'
             '（或 `pip install "pyserial>=3.5"`）')
-    # 2) 标定文件/模板不可用
+    # 2) 标定文件/模板不可用（模板路径或 JSON 内容非法）
     if ("标定模板" in raw or "calibration template" in low
-            or ("标定" in raw and "读不出来" in raw)):
+            or ("标定" in raw and "读不出来" in raw)
+            or "标定文件" in raw
+            or ("calibration file" in low)
+            or "未知的标定模板" in raw):
         return i18n.tr(
-            "夹爪标定文件/模板不可用 —— 检查标定文件路径，或先完成标定")
+            "夹爪标定文件/模板不可用 —— 检查标定文件路径/JSON 字段，或先完成标定")
     # 3) 非法串口通道（例如空的 `slcan:`）
     if ("缺少端口名" in raw or "malformed channel" in low
             or "empty serial port" in low):
         return i18n.tr(
             "通道格式不正确 —— 串口通道需写成 `COM5`、`/dev/ttyACM1` 或 `slcan:COM5`")
-    # 4) 开启总线被拒（BEL）：只有 can0 占用这一类给 ip link 提示
+    # 4) 开启总线被拒（BEL）：can0 占用 / 固件启动或保存参数窗口
     if ("ip link set can0 down" in raw or "被占用" in raw
             or ("in use" in low and "can" in low)
-            or ("occupied" in low and "can" in low)):
-        return i18n.tr("CAN 接口正被占用 —— 先执行 `ip link set can0 down` 再重试")
+            or ("occupied" in low and "can" in low)
+            or "启动" in raw or "保存参数" in raw or "0x25" in raw):
+        if sys.platform == "win32":
+            return i18n.tr(
+                "夹爪总线尚未就绪或 CAN 入口被占用 —— 等待约 2 秒后重试；"
+                "确认选的是夹爪串口（USB interface 3 / MI_03）")
+        return i18n.tr(
+            "CAN 入口正被占用，或固件正在启动/保存参数 —— "
+            "Linux 可先执行 `ip link set can0 down`；等待 2 秒后重试")
     # 5) 其它 BEL（C/S8 被固件拒绝）—— 不是占用，别误导去动 can0
     if re.search(r"\bbel\b", low):
         return i18n.tr(
@@ -225,6 +236,62 @@ def connect_error_message(err: BaseException) -> str:
     return ""
 
 
+
+
+def task_error_message(err: BaseException) -> str:
+    """Translate common litegrip task failures for the active UI language."""
+    raw = str(err or "")
+    low = raw.lower()
+    if i18n.language() != "en":
+        return i18n.safe_detail(err) or raw or i18n.tr("未预期错误")
+    if "已按停止" in raw or "aborted" in low or "stopped" in low:
+        return i18n.tr("已按停止/释放中止")
+    if any(m in raw for m in ("标定文件", "缺少必需字段", "必须是一个 JSON 对象",
+                              "不是数值", "不是有限数", "行程为 0",
+                              "rad_to_mm", "未知的标定模板")):
+        return i18n.tr("标定文件无效 —— 检查标定 JSON 字段与路径")
+    if "尚未标定" in raw or ("标定" in raw and ("load_calibration" in raw
+                                              or "zero()" in raw)):
+        return i18n.tr("夹爪尚未标定 —— 请先加载标定或执行 zero()")
+    if "未使能" in raw:
+        return i18n.tr("夹爪未使能 —— 请先调用 enable()")
+    if "未连接" in raw:
+        return i18n.tr("夹爪未连接")
+    if "无反馈" in raw or "没有反馈" in raw:
+        return i18n.tr("电机无反馈 —— 检查 24V 供电与串口/CAN 连接")
+    if ("故障" in raw or "使能" in raw) and ("失败" in raw or "无法" in raw):
+        return i18n.tr("夹爪使能/故障错误 —— 检查电机供电与故障状态")
+    if "发送超时" in raw:
+        return i18n.tr("串口发送超时 —— 帧可能已部分发出")
+    if "发送不完整" in raw:
+        return i18n.tr("串口发送不完整 —— 帧可能已部分发出")
+    if "发送失败" in raw:
+        return i18n.tr("串口发送失败 —— 检查串口连接")
+    if "读取失败" in raw or "读取回包失败" in raw:
+        return i18n.tr("串口读取失败 —— 检查串口连接")
+    if "握手" in raw or "slcan" in low:
+        return i18n.tr("夹爪串口握手失败 —— 检查所选端口")
+    detail = i18n.safe_detail(err)
+    if detail:
+        return detail
+    return i18n.tr("夹爪操作失败（{kind}）", kind=type(err).__name__)
+
+
+def _sdk_supports_slcan() -> bool:
+    try:
+        from litegrip import can as lgcan
+        return (hasattr(lgcan, "SlcanTransport")
+                or hasattr(lgcan, "is_serial_channel"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _looks_serial_channel(channel: str) -> bool:
+    text = str(channel or "").strip().lower()
+    return (text.startswith(("slcan:", "/dev/", "\\\\.\\"))
+            or bool(re.match(r"^com\d+$", text)))
+
+
 class GripperUnavailable(RuntimeError):
     """夹爪 SDK 不可用（未安装/装载失败）。"""
 
@@ -247,7 +314,7 @@ class GripperTaskResult:
         if self.ok:
             return i18n.tr("{name} 完成", name=name)
         return i18n.tr("{name} 失败: {err}", name=name,
-                       err=i18n.safe_detail(self.error) or i18n.tr("未预期错误"))
+                       err=task_error_message(self.error))
 
 
 def _result_failure(value: Any) -> Optional[str]:
@@ -361,12 +428,15 @@ class _RunToken:
     都核对 `token is self._token`，旧线程永远无法消费新会话的任务。
     """
 
-    __slots__ = ("stop", "interrupted", "busy", "grip", "tasks", "errors")
+    __slots__ = ("stop", "interrupted", "force_disable", "busy", "abortable",
+                 "grip", "tasks", "errors")
 
     def __init__(self, grip: Any) -> None:
         self.stop = threading.Event()
         self.interrupted = threading.Event()
+        self.force_disable = threading.Event()
         self.busy = threading.Event()
+        self.abortable = False
         self.grip = grip
         self.tasks: "queue.Queue[tuple]" = queue.Queue()
         self.errors = 0
@@ -462,17 +532,24 @@ class GripperWorker:
         ok, why = self.available()
         if not ok:
             raise GripperUnavailable(why)
+        if (self._factory is None and _looks_serial_channel(channel)
+                and not _sdk_supports_slcan()):
+            raise GripperUnavailable(i18n.tr(
+                "已安装的 litegrip-python 缺少串口(slcan)支持 —— 请升级到 >={ver}",
+                ver=LITEGRIP_MIN_VERSION))
         self.close()
         grip = self._make(channel=channel, can_id=int(can_id),
                           mst_id=None if not mst_id else int(mst_id))
+        calib_loaded = True
         try:
             grip.connect()
             if calibration_path:
-                grip.load_calibration(path=str(calibration_path))
+                res = grip.load_calibration(path=str(calibration_path))
             elif mount:
-                grip.load_calibration(template=str(mount))
+                res = grip.load_calibration(template=str(mount))
             else:
-                grip.load_calibration()
+                res = grip.load_calibration()
+            calib_loaded = res is not False
         except Exception:
             try:
                 grip.disconnect()
@@ -488,8 +565,25 @@ class GripperWorker:
             self._token = token
             self._online = True
             self._thread = th
-        th.start()
+        try:
+            th.start()
+        except BaseException:
+            with self._lock:
+                if self._token is token:
+                    self._token = None
+                    self._grip = None
+                    self._online = False
+                    self._thread = None
+            try:
+                grip.disconnect()
+            except Exception:  # noqa: BLE001
+                pass
+            raise
         fw = self._firmware_of(grip)
+        if not calib_loaded:
+            self._log(i18n.tr(
+                "[WARN] 未加载标定（LITEGRIP_CALIB/标定文件不可用）；"
+                "夹爪已连接但运动前需先加载标定或执行 zero()"))
         self._on_online(True, i18n.tr("夹爪已连接 {channel}（{fw}）",
                                       channel=channel, fw=fw) if fw
                         else i18n.tr("夹爪已连接 {channel}", channel=channel))
@@ -522,16 +616,25 @@ class GripperWorker:
 
     @staticmethod
     def _firmware_of(grip: Any) -> str:
-        info = getattr(grip, "info", None)
-        return str(getattr(info, "firmware", "") or "") if info is not None else ""
+        try:
+            fn = getattr(grip, "get_info", None)
+            info = fn() if callable(fn) else getattr(grip, "info", None)
+            for attr in ("firmware_version", "firmware"):
+                val = getattr(info, attr, "") if info is not None else ""
+                if val:
+                    return str(val)
+        except Exception:  # noqa: BLE001 - firmware display is best effort
+            pass
+        return ""
 
     # ================= 任务 =================
-    def submit(self, name: str, fn, on_done=None) -> None:
+    def submit(self, name: str, fn, on_done=None, *,
+               abortable: bool = True, check_fault: bool = True) -> None:
         with self._lock:
             token = self._token
             connected = token is not None and self._grip is not None
             if connected:
-                token.tasks.put((name, fn, on_done))
+                token.tasks.put((name, fn, on_done, abortable, check_fault))
         if not connected:
             res = GripperTaskResult(name, False,
                                     error=GripperUnavailable(i18n.tr("夹爪未连接")))
@@ -543,46 +646,68 @@ class GripperWorker:
     def stop_now(self) -> tuple:
         """**旁路**停止/释放：零力矩帧，动作在途时再失能，并丢弃排队任务。
 
-        与机械臂的急停同一类通道：只写不读、不经过任务队列。但**一帧零力矩挡不住
-        正在跑的 `grasp` 保力循环** —— 它下一拍就会把力矩写回来。所以：
-
-        * 有动作在途（``busy``）→ 补一次 ``disable()``：SDK 的下一次
-          ``send_mit_frame`` 会因未使能直接失败，保力/行进循环随即退出，
-          ``interrupted`` 让这次任务按"已中止"上报，而不是成功；
-        * 排队中的任务一律丢弃（语义同机械臂的 `drop_pending`）—— 用户按"停止"之后
-          不该再执行任何排队的抓取；
-        * 空闲时只发零力矩帧，不动使能态。
-
-        ``stop()`` / ``disable()`` 的返回值都要检查（新版 litegrip 返回 bool；
-        旧 SDK / ``None`` 视为未知成功，明确 ``False`` 才算失败）。返回
-        ``(ok, 说明)``；ok=False 表示停止没有完整生效，调用方必须如实提示。
+        * 能通过 ``send_mit_frame`` 中断的运动/抓取任务：置 ``interrupted``；
+          若在途的 ``enable``/``write_zero``/``zero`` 循环仍把电机重新使能，任务
+          结束后再强制失能并复核；
+        * 本地标定读写任务不可中断（不置 interrupted，结果按实际完成上报）；
+        * 空闲且已失能时把 SDK ``stop()`` 的 ``False`` 视为“无需释放”，不误报；
+        * 排队任务一律丢弃并补失败回调。
         """
         with self._lock:
             grip, token = self._grip, self._token
             if grip is None or token is None:
                 return False, i18n.tr("夹爪未连接")
             busy = token.busy.is_set()
+            abortable = bool(busy and getattr(token, "abortable", True))
             if busy:
+                token.force_disable.set()
+            if abortable:
                 token.interrupted.set()
         dropped = self.drop_pending(i18n.tr("停止/释放"), token=token)
         with self._lock:
             if token is not self._token or self._grip is not grip:
                 return False, i18n.tr("夹爪未连接")
-            # drop_pending 与 _take() 用同一把锁：若刚有任务被取走，busy 已置位。
             if token.busy.is_set():
                 busy = True
-                token.interrupted.set()
+                token.force_disable.set()
+                if getattr(token, "abortable", True):
+                    abortable = True
+                    token.interrupted.set()
+
+        enabled = getattr(grip, "is_enabled", None)
+        if enabled is None:
+            st = self.state
+            enabled = getattr(st, "is_enabled", None)
+        if enabled is None:
+            enabled = True
+
+        requested = False
+        if busy and abortable:
+            req = getattr(grip, "request_stop", None)
+            if callable(req):
+                try:
+                    req()
+                    requested = True
+                except Exception:  # noqa: BLE001
+                    pass
 
         failures = []
+        stopped_zero = False
         try:
             res = grip.stop()
             if res is False:
-                failures.append(i18n.tr(
-                    "零力矩帧未发出: SDK stop() 返回 False"))
+                if not enabled and not busy:
+                    # Already disabled: no torque to release; not an error.
+                    pass
+                else:
+                    failures.append(i18n.tr(
+                        "零力矩帧未发出: SDK stop() 返回 False"))
+            else:
+                stopped_zero = True
         except Exception as e:  # noqa: BLE001 - 失败必须如实上报
-            failures.append(i18n.tr("零力矩帧发送失败: {err}", err=e))
+            failures.append(i18n.tr(
+                "零力矩帧发送失败: {err}", err=task_error_message(e)))
         if busy:
-            # 零力矩帧可能已发出；失能失败必须说清楚 —— 在途动作可能还在继续。
             try:
                 res = grip.disable()
                 if res is False:
@@ -590,12 +715,22 @@ class GripperWorker:
                         "失能失败（在途动作可能继续）: SDK disable() 返回 False"))
             except Exception as e:  # noqa: BLE001
                 failures.append(i18n.tr(
-                    "失能失败（在途动作可能继续）: {err}", err=e))
+                    "失能失败（在途动作可能继续）: {err}",
+                    err=task_error_message(e)))
         if failures:
             extra = (i18n.tr(" · 已丢弃 {n} 条排队任务", n=dropped)
                      if dropped else "")
             return False, "；".join(failures) + extra
-        extra = i18n.tr(" · 已失能并中止在途动作") if busy else ""
+        if not enabled and not busy and not stopped_zero:
+            extra = (i18n.tr(" · 已丢弃 {n} 条排队任务", n=dropped)
+                     if dropped else "")
+            return True, i18n.tr("夹爪未使能，无需释放") + extra
+        if busy and abortable:
+            extra = i18n.tr(" · 已失能并中止在途动作")
+        elif busy:
+            extra = i18n.tr(" · 本地标定/不可中断任务将继续完成，已尽力失能")
+        else:
+            extra = ""
         if dropped:
             extra += i18n.tr(" · 已丢弃 {n} 条排队任务", n=dropped)
         return True, i18n.tr("零力矩帧已发出") + extra
@@ -612,9 +747,10 @@ class GripperWorker:
         while True:
             with self._lock:
                 try:
-                    name, _fn, on_done = token.tasks.get_nowait()
+                    item = token.tasks.get_nowait()
                 except queue.Empty:
                     return n
+                name, _fn, on_done = item[0], item[1], item[2]
             n += 1
             res = GripperTaskResult(
                 name, False,
@@ -648,7 +784,8 @@ class GripperWorker:
         self.submit(i18n.tr("夹爪两端标定"), lambda g: g.zero(), cb)
 
     def save_calibration(self, path: Optional[str], cb=None) -> None:
-        self.submit(i18n.tr("保存标定"), lambda g: g.save_calibration(path), cb)
+        self.submit(i18n.tr("保存标定"), lambda g: g.save_calibration(path), cb,
+                    abortable=False, check_fault=False)
 
     def load_calibration(self, *, path: Optional[str] = None,
                          mount: Optional[str] = None, cb=None) -> None:
@@ -663,14 +800,17 @@ class GripperWorker:
                 return res
             # 成功后顺带返回摘要，页面无需再排队一次 calibration()。
             return _calibration_summary(g)
-        self.submit(i18n.tr("加载标定"), fn, cb)
+        self.submit(i18n.tr("加载标定"), fn, cb,
+                    abortable=False, check_fault=False)
 
     def refresh(self, cb=None) -> None:
-        self.submit(i18n.tr("刷新夹爪状态"), _refresh_status, cb)
+        self.submit(i18n.tr("刷新夹爪状态"), _refresh_status, cb,
+                    abortable=False, check_fault=False)
 
     def calibration(self, cb=None) -> None:
         """读回当前标定的摘要（给页面显示行程/方向/是否已标定）。"""
-        self.submit(i18n.tr("读取标定"), _calibration_summary, cb)
+        self.submit(i18n.tr("读取标定"), _calibration_summary, cb,
+                    abortable=False, check_fault=False)
 
     # ================= 所有者线程 =================
     def _take(self, token: Optional[_RunToken] = None):
@@ -684,6 +824,7 @@ class GripperWorker:
             except queue.Empty:
                 return None
             token.busy.set()
+            token.abortable = bool(item[3]) if len(item) > 3 else True
             return item
 
     def _loop(self, token: Optional[_RunToken] = None) -> None:
@@ -731,7 +872,7 @@ class GripperWorker:
                         self._state = st
                 self._on_state(st)
                 enabled = _state_enabled(st)
-                if enabled and _state_stale(st, STALE_OFFLINE_S):
+                if _state_stale(st, STALE_OFFLINE_S):
                     self._go_offline(
                         i18n.tr("状态流静默 >{timeout:.1f}s",
                                 timeout=STALE_OFFLINE_S),
@@ -797,11 +938,17 @@ class GripperWorker:
                 self._state = st
         self._on_state(st)
 
-    def _run(self, name: str, fn, on_done, token: Optional[_RunToken] = None) -> None:
+    def _run(self, name: str, fn, on_done, abortable: bool = True,
+             check_fault: bool = True,
+             token: Optional[_RunToken] = None) -> None:
         token = token or self._token
         if token is None:
             return
-        token.busy.set()
+        with self._lock:
+            if token is not self._token:
+                return
+            token.busy.set()
+            token.abortable = bool(abortable)
         value = None
         error: Optional[BaseException] = None
         try:
@@ -809,7 +956,7 @@ class GripperWorker:
             failure = _result_failure(value)
             if failure is not None:
                 error = RuntimeError(failure)
-            else:
+            elif check_fault and abortable:
                 # 返回值说成功还不够：故障可能在动作收尾时刚刚锁存。
                 st = self._read_state_after_task(token)
                 code = _state_fault_code(st)
@@ -820,21 +967,48 @@ class GripperWorker:
             error = e
         finally:
             token.busy.clear()
-        # Old-session task finishing after close()/reopen: never deliver its
-        # result into the page/UI of a new session (it could clear the new
-        # session's busy flag or overwrite calibration/summary state).
+            token.abortable = False
+        force_disable = token.force_disable.is_set()
+        token.force_disable.clear()
         if token is not self._token:
             return
-        res = GripperTaskResult(name, error is None, value=value, error=error)
-        if token.interrupted.is_set():
-            # 这一条是在途任务，被 stop_now() 中止：不管底层返回什么，都按"已中止"
-            # 上报 —— 否则界面会把一次被打断的抓取显示成"完成"。
+        if token.interrupted.is_set() and abortable:
             token.interrupted.clear()
-            detail = f"（{res.error}）" if not res.ok and res.error else ""
+            # A non-motion task (enable/write_zero/zero) may have re-enabled the
+            # motor after stop_now() disabled it.  Force a final disable and
+            # verify; never claim "disabled" without checking.
+            grip = token.grip
+            try:
+                if getattr(grip, "is_enabled", False):
+                    res = grip.disable()
+                    if res is False or getattr(grip, "is_enabled", False):
+                        error = RuntimeError(i18n.tr("停止后仍无法确认失能"))
+            except Exception as exc:  # noqa: BLE001
+                error = error or exc
+            detail = ""
+            if error is not None:
+                detail = f"（{task_error_message(error)}）"
             res = GripperTaskResult(
                 name, False,
                 error=RuntimeError(i18n.tr("已按停止/释放中止{detail}", detail=detail)))
-        elif token.stop.is_set() and res.ok:
+            if on_done is None:
+                self._log(f"[ERR] {res.text}")
+            try:
+                (on_done or self._on_task)(res)
+            except Exception:  # noqa: BLE001
+                pass
+            return
+        if force_disable and not (token.interrupted.is_set() and abortable):
+            grip = token.grip
+            try:
+                if getattr(grip, "is_enabled", False):
+                    res_d = grip.disable()
+                    if res_d is False or getattr(grip, "is_enabled", False):
+                        error = RuntimeError(i18n.tr("停止后仍无法确认失能"))
+            except Exception as exc:  # noqa: BLE001
+                error = error or exc
+        res = GripperTaskResult(name, error is None, value=value, error=error)
+        if token.stop.is_set() and res.ok:
             res = GripperTaskResult(name, False,
                                     error=RuntimeError(i18n.tr("夹爪已断开")))
         # 有自定义回调（页面统一经信号）时由回调方记一次；没有时 worker 兜底。

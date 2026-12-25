@@ -1485,63 +1485,7 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '导入…': 'Import…',
  '从 YAML/JSON 导入整套参数（须先 [刷新当前]）': 'Import a full parameter set from YAML/JSON (run [Refresh current] first)',
  '从 HYY 配置导入…': 'Import HYY…',
- '解析 HYY/SE1 控制器辨识出的 DeviceConfig.yaml, 把参数 + 动力学模型\n写进固件 (无需重新编译固件)。\n映射: 摩擦三元组 / 软限位(与 URDF 硬限位取交集) / tau_max / 重力向量\n      + 模型段 (m/com/I/jm)。\n需先 [刷新当前] 建立基线 (未映射字段从基线取)。': 'Parse '
-                                                                                                                                                                                 'the '
-                                                                                                                                                                                 'DeviceConfig.yaml '
-                                                                                                                                                                                 'identified '
-                                                                                                                                                                                 'by '
-                                                                                                                                                                                 'the '
-                                                                                                                                                                                 'HYY/SE1 '
-                                                                                                                                                                                 'controller '
-                                                                                                                                                                                 'and '
-                                                                                                                                                                                 'write '
-                                                                                                                                                                                 'the '
-                                                                                                                                                                                 'parameters '
-                                                                                                                                                                                 '+ '
-                                                                                                                                                                                 'dynamics '
-                                                                                                                                                                                 'model\n'
-                                                                                                                                                                                 'into '
-                                                                                                                                                                                 'the '
-                                                                                                                                                                                 'firmware '
-                                                                                                                                                                                 '(no '
-                                                                                                                                                                                 'firmware '
-                                                                                                                                                                                 'rebuild '
-                                                                                                                                                                                 'needed).\n'
-                                                                                                                                                                                 'Mapped: '
-                                                                                                                                                                                 'friction '
-                                                                                                                                                                                 'triplets '
-                                                                                                                                                                                 '/ '
-                                                                                                                                                                                 'soft '
-                                                                                                                                                                                 'limits '
-                                                                                                                                                                                 '(intersected '
-                                                                                                                                                                                 'with '
-                                                                                                                                                                                 'URDF '
-                                                                                                                                                                                 'hard '
-                                                                                                                                                                                 'limits) '
-                                                                                                                                                                                 '/ '
-                                                                                                                                                                                 'tau_max '
-                                                                                                                                                                                 '/ '
-                                                                                                                                                                                 'gravity '
-                                                                                                                                                                                 'vector\n'
-                                                                                                                                                                                 '      '
-                                                                                                                                                                                 '+ '
-                                                                                                                                                                                 'model '
-                                                                                                                                                                                 'section '
-                                                                                                                                                                                 '(m/com/I/jm).\n'
-                                                                                                                                                                                 'Run '
-                                                                                                                                                                                 '[Refresh '
-                                                                                                                                                                                 'current] '
-                                                                                                                                                                                 'first '
-                                                                                                                                                                                 'to '
-                                                                                                                                                                                 'establish '
-                                                                                                                                                                                 'a '
-                                                                                                                                                                                 'baseline '
-                                                                                                                                                                                 '(unmapped '
-                                                                                                                                                                                 'fields '
-                                                                                                                                                                                 'come '
-                                                                                                                                                                                 'from '
-                                                                                                                                                                                 'the '
-                                                                                                                                                                                 'baseline).',
+ '解析 HYY/SE1 控制器辨识出的 DeviceConfig.yaml, 把参数 + 动力学模型\n写进固件 (无需重新编译固件)。\n只映射: 摩擦三元组 + 模型段 (m/com/I/jm)。\n不映射: 软限位 smin/smax、torque_max、重力向量 (保持设备当前值)。\n需先 [刷新当前] 建立基线 (未映射字段从基线取)。': 'Parse HYY/SE1 DeviceConfig.yaml and write friction triples + dynamics model (m/com/I/jm) into firmware (no rebuild). NOT mapped: smin/smax soft limits, torque_max, gravity vector (device values are kept). Refresh first to establish a baseline (unmapped fields come from it).',
  '回退模型': 'Revert model',
  'CMD_REVERT_MODEL (0x37): 只把动力学模型回退到出厂编译期常量,\n不动其它参数、也不动 flash。\n⚠ 需失能; 且 flash 里的导入模型仍在 (重新上电会复活),\n   此后**不要再点固化** —— 那会永久删除它。': 'CMD_REVERT_MODEL '
                                                                                                                                     '(0x37): '
@@ -2921,7 +2865,7 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '{label}: 范围 [{lo}, {hi}] {unit}': '{label}: range [{lo}, {hi}] {unit}',
  # ---- 夹爪：连接错误分类 / stop_now / 通道提示 / 会话世代 ----
  '缺少 pyserial —— 运行 `pip install "litegrip-python[serial]"`（或 `pip install "pyserial>=3.5"`）': 'pyserial is missing — run `pip install "litegrip-python[serial]"` (or `pip install "pyserial>=3.5"`)',
- '夹爪标定文件/模板不可用 —— 检查标定文件路径，或先完成标定': 'Gripper calibration file/template is unavailable — check the calibration file path or calibrate first',
+ '夹爪标定文件/模板不可用 —— 检查标定文件路径/JSON 字段，或先完成标定': 'Gripper calibration file/template is unavailable — check the calibration file path/JSON fields or calibrate first',
  '通道格式不正确 —— 串口通道需写成 `COM5`、`/dev/ttyACM1` 或 `slcan:COM5`': 'Invalid channel format — write a serial channel as `COM5`, `/dev/ttyACM1`, or `slcan:COM5`',
  '夹爪固件拒绝了握手（BEL）—— 确认选的是夹爪串口，并检查固件版本（≥ 1.17.0 支持串口入口）': 'Gripper firmware rejected the handshake (BEL) — make sure the gripper serial port is selected and check the firmware version (≥ 1.17.0 supports the serial entry)',
  '向夹爪串口发送失败或超时 —— 检查端口连接/是否被占用，并确认选的是夹爪串口（USB interface 3 / MI_03）': 'Failed to send to (or timed out writing to) the gripper serial port — check the connection and whether it is in use, and make sure the gripper port (USB interface 3 / MI_03) is selected',
@@ -2948,4 +2892,68 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  'CAN 接口': 'CAN interface',
  '串口': 'serial port',
  '不可用': 'unavailable',
+
+ # ---- 第二轮审计新增（夹爪任务错误 / 升级前夹爪 / 平台提示） ----
+ 'CAN 入口正被占用，或固件正在启动/保存参数 —— Linux 可先执行 `ip link set can0 down`；等待 2 秒后重试': 'CAN interface is in use, or firmware is starting/saving parameters — run `ip link set can0 down` on Linux, or wait ~2 s and retry',
+ '夹爪总线尚未就绪或 CAN 入口被占用 —— 等待约 2 秒后重试；确认选的是夹爪串口（USB interface 3 / MI_03）': 'Gripper bus is not ready or a CAN entry is in use — wait ~2 s and retry; confirm the gripper serial port (USB interface 3 / MI_03) is selected',
+ '已安装的 litegrip-python 缺少串口(slcan)支持 —— 请升级到 >={ver}': 'Installed litegrip-python lacks serial (slcan) support — upgrade to >={ver}',
+ '[WARN] 未加载标定（LITEGRIP_CALIB/标定文件不可用）；夹爪已连接但运动前需先加载标定或执行 zero()': '[WARN] Calibration not loaded (LITEGRIP_CALIB/calibration file unavailable); gripper connected but load calibration or run zero() before motion',
+ '夹爪未使能，无需释放': 'Gripper is not enabled; nothing to release',
+ ' · 本地标定/不可中断任务将继续完成，已尽力失能': ' · local calibration/non-interruptible task will finish; disable attempted',
+ '停止后仍无法确认失能': 'Could not confirm disabled after stop',
+ '夹爪未使能 —— 请先调用 enable()': 'Gripper is not enabled — call enable() first',
+ '夹爪尚未标定 —— 请先加载标定或执行 zero()': 'Gripper is not calibrated — load a calibration or run zero() first',
+ '标定文件无效 —— 检查标定 JSON 字段与路径': 'Calibration file is invalid — check the JSON fields and path',
+ '电机无反馈 —— 检查 24V 供电与串口/CAN 连接': 'Motor has no feedback — check 24V supply and serial/CAN connection',
+ '夹爪使能/故障错误 —— 检查电机供电与故障状态': 'Gripper enable/fault error — check motor power and fault state',
+ '串口发送超时 —— 帧可能已部分发出': 'Serial write timed out — the frame may have been partially sent',
+ '串口发送不完整 —— 帧可能已部分发出': 'Serial write incomplete — the frame may have been partially sent',
+ '串口发送失败 —— 检查串口连接': 'Serial write failed — check the serial connection',
+ '串口读取失败 —— 检查串口连接': 'Serial read failed — check the serial connection',
+ '夹爪串口握手失败 —— 检查所选端口': 'Gripper serial handshake failed — check the selected port',
+ '夹爪操作失败（{kind}）': 'Gripper operation failed ({kind})',
+ '已按停止/释放中止': 'Aborted via Stop/Release',
+ '连接 {port} 无应答 —— 检查端口是否正确、线缆/USB 及设备是否停在 bootloader': 'No response on {port} — check the port, cable/USB, and whether the board is in the bootloader',
+ '无法打开串口 {port} —— 检查端口名、权限（Linux dialout）或是否被其它程序占用': 'Cannot open serial port {port} — check the port name, permissions (Linux dialout), or whether another program holds it',
+ '[INFO] 升级前停止并断开夹爪（进入 DFU 会停止 FDCAN1）': '[INFO] Stopping and disconnecting the gripper before upgrade (entering DFU stops FDCAN1)',
+ '已连接的夹爪无法安全停止/失能（{why}）；请先在夹爪页松开并断开，再升级': 'The connected gripper could not be safely stopped/disabled ({why}); release and disconnect it on the Gripper page before upgrading',
+ '关闭夹爪链路失败（{err}）；请先手动断开夹爪再升级': 'Failed to close the gripper link ({err}); disconnect the gripper manually before upgrading',
+ '• {disarm}\n• 升级期间无法急停 —— 设备在 bootloader 里，应用已停摆\n• 已连接的夹爪会在进入 bootloader 前被停止并断开（FDCAN1 停止），请先松开夹持物并确认安全\n• 许可证与出厂标定所在的扇区不会被触碰；镜像若覆盖该区会被直接拒绝': '• {disarm}\n• No emergency stop during the upgrade — the device is in the bootloader and the application is stopped\n• A connected gripper is stopped and disconnected before entering the bootloader (FDCAN1 stops); release the payload and confirm safety first\n• The sectors holding the license and factory calibration are never touched; an image covering them is rejected',
+
+ # ---- 第二轮审计新增：参数/固件保存错误 / 设置语言 ----
+ '跟随系统（{name}）': 'Follow system ({name})',
+ '参数异步保存失败（供电/写 Flash 校验出错）—— 检查供电/USB 后重试': 'Asynchronous parameter save failed (power or flash write/verify error) — check power/USB and retry',
+ '武装中 —— 须先失能（disable）再保存': 'Armed — disable() first, then save',
+ '忙（电机能力自检/参数保存/恢复出厂进行中）—— 稍后重试': 'Busy (motor capability check / parameter save / factory reset in progress) — retry shortly',
+ 'CAN 入口正占用总线（夹爪 SLCAN 串口或 can0/gs_usb），参数未写 Flash —— 先关闭夹爪串口（断开夹爪页 / 发 C）或 ip link set can0 down 再保存': 'A CAN entry is using the bus (gripper SLCAN serial or can0/gs_usb); nothing was written to Flash — close the gripper serial port (disconnect the page / send C) or run `ip link set can0 down`, then retry',
+ 'Flash 失效化失败，恢复出厂未生效 —— 检查供电后重试': 'Flash invalidation failed; factory reset did not take effect — check power and retry',
+ '武装中 —— 须先失能（disable）再恢复出厂': 'Armed — disable() first, then reset factory defaults',
+ 'flash 参数保存/自检进行中 —— 稍后重试': 'Flash parameter save/check in progress — retry shortly',
+ '夹爪 SLCAN 串口正占用总线 —— 先关闭夹爪串口再升级': 'Gripper SLCAN serial owns the bus — close the gripper serial port before upgrading',
+ '固化失败：{err}': 'Persist failed: {err}',
+ '[ERR] 0x25 PARAM_SAVE 被拒: {err}': '[ERR] 0x25 PARAM_SAVE rejected: {err}',
+
+ # 错误分类/提示匹配标记（同时满足静态覆盖守卫；运行期不直接显示）
+ '无应答': 'no response',
+ '超时': 'timeout',
+ '打开串口': 'open serial port',
+ '失败: {err}': 'Failed: {err}',
+ '发送不完整': 'incomplete send',
+ '发送失败': 'send failed',
+ '未知的标定模板': 'unknown calibration template',
+ '启动': 'startup',
+ '保存参数': 'saving parameters',
+ '已按停止': 'aborted by stop',
+ '尚未标定': 'not calibrated yet',
+ '无反馈': 'no feedback',
+ '没有反馈': 'no feedback',
+ '读取失败': 'read failed',
+ '握手': 'handshake',
+ '无法': 'cannot',
+ '缺少必需字段': 'missing required field',
+ '必须是一个 JSON 对象': 'must be a JSON object',
+ '不是数值': 'not a number',
+ '不是有限数': 'not finite',
+ '行程为 0': 'travel is 0',
+ '[WARN] 已安装的 litearm-python 过旧（缺少 usb_interface_number，需 >=1.8.0）：无法区分复合 USB 的机械臂/夹爪 CDC 口，请升级 SDK': '[WARN] Installed litearm-python is too old (missing usb_interface_number; >=1.8.0 required): impossible to distinguish the arm/gripper composite-USB CDC ports; upgrade the SDK',
 }

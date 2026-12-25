@@ -13,7 +13,7 @@ LiteArm 运控固件（`litearm-stm32`，STM32H723）的桌面上位机工具。
 由 pyusb 直接驱动（见 [固件升级](#固件升级usb-dfu)）—— 它不是应用层命令，SDK 里也没有对应 API。
 
 要求 `litearm-python >= 1.8.0`（新增 `usb_interface_number`，用于在固件 ≥ 1.17.0 上区分机械臂与
-夹爪 CDC 口；2.4.0 起支持固件 1.12.3 的故障详情按需查询）。
+夹爪 CDC 口；1.8.0 SDK 线包含固件 1.12.3 的故障详情按需查询）。
 
 ## 架构
 
@@ -216,9 +216,10 @@ python3 main.py --lang en            # 本次以英文运行（不改变已保�
 锁是本地套接字（`QLocalServer`），上次崩溃留下的陈旧锁会在下次启动时自动清理。第二个
 进程会弹一条简短提示说明退出原因。
 
-**断线自愈。** 状态流静默或传输异常时判离线并自动重拨：先试上次成功的口，再按枚举顺序
-试其它候选，指数退避（0.5s → 5s）。旧链路上排队的命令一律丢弃，运动解锁不会恢复；
-点 [断开] 会停止重试 —— 用户的主动操作不被自动重连覆盖。
+**断线自愈。** 状态流静默或传输异常时判离线并自动重拨，指数退避（0.5s → 5s）。安全优先：
+只重试上次的端口名，绝不自动换到另一块臂板；端口重枚举改名后需手动重连。旧链路上排队的
+命令一律丢弃，运动解锁不会恢复；点 [断开] 会停止重试 —— 用户的主动操作不被自动重连覆盖。
+夹爪链路不会自动重连。
 
 结构化日志写到 `$XDG_STATE_HOME/litearm-tool/tool.jsonl`（默认 `~/.local/state/...`；
 Windows 是 `%LOCALAPPDATA%\litearm-tool\Logs`），单文件 5 MB、保留 5 份轮转备份；
@@ -390,7 +391,7 @@ python3 -m pytest          # 828 passed, 13 skipped（全部离线，无需硬�
 | `test_fault_display.py` | 旧固件 `fault_reason` 为空时的回退 |
 | `test_fault_page.py` | 故障页布局与 7 轴一屏 |
 | `test_diagnostics.py` | 错误码文案与诊断包 |
-| `test_gui_smoke.py` | 构建与布局回归（导航 3 组 16 页、台架 1J、运动页默认锁定） |
+| `test_gui_smoke.py` | 构建与布局回归（导航 3 组 18 页、台架 1J、运动页默认锁定） |
 | `test_scene_model.py` | URDF 解析 / STL / FK；随包模型 9 links、7 关节、>10 万三角形 |
 | `test_scene_controller.py` | 100Hz 状态 → 60Hz 显示平滑（无台阶、长间隔直接对齐） |
 | `test_activation.py` | 激活客户端：凭据解析 / 注册信息校验 / 服务错误映射 / 内部通道令牌（含 studio 的配置路径覆盖）；**不出网** |
@@ -476,7 +477,7 @@ python3 -m pytest          # 828 passed, 13 skipped（全部离线，无需硬�
 | 全局标量 | `0x28` item 1..8 + 11 + 17,18 + 32..34 | `0x2C` | 含 payload_mass/gravity/friction_model/drag_db/hold_kp_gain；item10 已于 1.12.0 删除；32..34=1.14.3 watchdog/fb_stale/status_rate |
 | ff_mask | `0x27` u32 | `0x2C` item 9 | 复选框组 |
 | 出厂复位 | `0x36` param_reset（须失能） | — | 二次确认 |
-| 固化 | `0x25` param_save（须失能） | — | 二次确认 |
+| 固化 | `0x25` param_save（须失能；任一 CAN 入口——夹爪 SLCAN 串口或 `can0`/gs_usb——占用时回 `ERR{0x25,0x06}`） | — | 二次确认 |
 
 ⚠ **1.14.3 的精确合法集**（工具按板子实测能力显示，不靠本地白名单猜）：
 
@@ -550,13 +551,16 @@ python3 -m pytest          # 828 passed, 13 skipped（全部离线，无需硬�
   的端口，机械臂自动发现必须只选 USB interface 1。本工具为此需要 `litearm-python >= 1.8.0`
   （`usb_interface_number`），夹爪串口 transport 需要 `litegrip-python[serial] >= 1.4.0`。
   其它上位机包必须同步（或显式指定端口 / 留在旧固件）—— 见上方兼容门禁。旧固件上本工具
-  仍可用，夹爪页回退到 Linux `can0`。
+  仍可用，夹爪页回退到 Linux `can0`。任一 CAN 入口占用总线期间 `0x25` 参数保存会回
+  `ERR{0x25,0x06}`（先关闭夹爪串口/发 `C`，或 `ip link set can0 down`）；夹爪 SLCAN 占用时
+  `0x15` 进入 DFU 同样被拒，工具会在开始升级前停止并断开在线夹爪。
 
 ## 已知边界
 
 - 状态丢帧只在**接收侧**累积（seq 差分），固件 100Hz 主动推，无 ACK 状态流。
 - 曲线数据 100Hz 全量入环形缓冲（最近 `plot_window_s`），绘图 30Hz 重绘不抽稀。
-- 无自动重连：离线后手动重新连接（连接时自动收回运动解锁）。
+- 机械臂重连只重试上次端口名，绝不自动换板；端口改名后请手动重连。夹爪链路离线后需手动
+  重连（连接时自动收回运动解锁）。
 - 参数页的关节列固定 7 列（`param_catalog.NUM_JOINTS`）。台架 1J 上只读得到 J1，
   J2..J7 显示"—"且封禁编辑、不参与下发（固件只有 1 个关节，SDK 的 `_check_idx` 会拒）。
 - 断线后不再回显最后一帧：`SdkWorker` 在离线/关闭时丢弃状态快照，状态条与表格留白 ——

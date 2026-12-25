@@ -113,8 +113,8 @@ class ParamsPage(QWidget):
             self.btn_import_hyy,
             "解析 HYY/SE1 控制器辨识出的 DeviceConfig.yaml, 把参数 + 动力学模型\n"
             "写进固件 (无需重新编译固件)。\n"
-            "映射: 摩擦三元组 / 软限位(与 URDF 硬限位取交集) / tau_max / 重力向量\n"
-            "      + 模型段 (m/com/I/jm)。\n"
+            "只映射: 摩擦三元组 + 模型段 (m/com/I/jm)。\n"
+            "不映射: 软限位 smin/smax、torque_max、重力向量 (保持设备当前值)。\n"
             "需先 [刷新当前] 建立基线 (未映射字段从基线取)。")
         self.btn_import_hyy.clicked.connect(self._on_import_hyy)
         self.btn_revert_model = TrButton("回退模型")
@@ -496,12 +496,23 @@ class ParamsPage(QWidget):
                      lambda res: self._unpack(res, what, sig))
 
     def _unpack(self, res, what, sig):
+        pair = sig in (self._sig_saved, self._sig_factory_done)
         if res is None or not res.ok:
-            self._log(i18n.tr("[ERR] 调参[{what}] 失败: {err}", what=what,
-                              err=res.error if res is not None else i18n.tr("未执行")))
-            sig.emit(None)
+            err = res.error if res is not None else i18n.tr("未执行")
+            self._log(i18n.tr("[ERR] 调参[{what}] 失败: {err}", what=what, err=err))
+            if pair:
+                sig.emit(False, i18n.tr("失败: {err}", err=err))
+            else:
+                sig.emit(None)
             return
-        sig.emit(res.value)
+        value = res.value
+        if pair:
+            if isinstance(value, tuple) and len(value) == 2:
+                sig.emit(bool(value[0]), str(value[1]))
+            else:
+                sig.emit(bool(value), i18n.tr("完成"))
+        else:
+            sig.emit(value)
 
     # ================= 读回 =================
     # ================= [2026-09-14] 从 HYY 配置导入 =================
@@ -1499,9 +1510,11 @@ class ParamsPage(QWidget):
         # 唯一的落盘入口是 0x25 PARAM_SAVE。所以"没勾固化"= 掉电即回退整次导入,
         # 而原实现在这一支**什么都不说** —— 操作员会以为已经生效并归档。
         unsaved = False
+        persist_failed = False
         if res["save_ok"] is True:
             msg += i18n.tr("; 已固化到 Flash")
         elif res["save_ok"] is False:
+            persist_failed = True
             msg += i18n.tr("; 固化失败: {err}",
                            err=PIO.err_text(res.get("save_code"), cmd=0x25))
         else:
@@ -1511,10 +1524,11 @@ class ParamsPage(QWidget):
         self.status.setText(msg)
         self.status.setStyleSheet(
             "background:#4a2020;color:#ffd0d0;padding:5px 8px;border-radius:3px;"
-            if unsaved else
+            if (unsaved or persist_failed) else
             "background:#23232a;color:#d8d8e0;padding:5px 8px;border-radius:3px;")
-        self._log(f"[{'OK' if not failc and gfail == 0 else 'ERR'}] "
-                  + i18n.tr("调参[批量] {msg}", msg=msg))
+        self._log(
+            f"[{'OK' if not failc and gfail == 0 and not persist_failed else 'ERR'}] "
+            + i18n.tr("调参[批量] {msg}", msg=msg))
 
     # ================= 导出 =================
     def _on_export(self):

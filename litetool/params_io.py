@@ -35,8 +35,15 @@ ERR_TEXT = {
 
 #: 特定命令的专属文案（同一 code 在不同命令下语义不同）。
 ERR_TEXT_BY_CMD = {
-    (0x25, 0x06): "夹爪串口(SLCAN)正占用总线，参数未写 Flash —— "
-                  "先关闭夹爪串口（断开夹爪页 / 发 C）再保存",
+    (0x25, 0x03): "参数异步保存失败（供电/写 Flash 校验出错）—— 检查供电/USB 后重试",
+    (0x25, 0x04): "武装中 —— 须先失能（disable）再保存",
+    (0x25, 0x05): "忙（电机能力自检/参数保存/恢复出厂进行中）—— 稍后重试",
+    (0x25, 0x06): "CAN 入口正占用总线（夹爪 SLCAN 串口或 can0/gs_usb），参数未写 Flash —— "
+                  "先关闭夹爪串口（断开夹爪页 / 发 C）或 ip link set can0 down 再保存",
+    (0x36, 0x03): "Flash 失效化失败，恢复出厂未生效 —— 检查供电后重试",
+    (0x36, 0x04): "武装中 —— 须先失能（disable）再恢复出厂",
+    (0x36, 0x05): "flash 参数保存/自检进行中 —— 稍后重试",
+    (0x15, 0x06): "夹爪 SLCAN 串口正占用总线 —— 先关闭夹爪串口再升级",
 }
 
 Result = Tuple[bool, Optional[int]]
@@ -99,7 +106,17 @@ def set_ff_mask(arm, mask: int) -> Result:
 
 
 def save_params(arm, timeout: float = 6.0) -> Result:
-    return _call(lambda: arm.save_params())
+    try:
+        arm.save_params(timeout=timeout)
+    except TypeError as exc:
+        if "timeout" not in str(exc):
+            return _call(lambda: arm.save_params())
+        arm.save_params()
+    except pa.CommandRejectedError as e:
+        return False, int(getattr(e, "code", 0))
+    except Exception:  # noqa: BLE001 - timeout/link error -> None code
+        return False, None
+    return True, None
 
 
 def reset_factory(arm) -> Result:

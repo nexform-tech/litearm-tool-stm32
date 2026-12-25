@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import logging
+import time
 
 from PyQt5.QtCore import QTimer, pyqtSignal
 from PyQt5.QtWidgets import (QComboBox, QFileDialog, QLabel, QLineEdit,
@@ -50,6 +51,7 @@ class GripperPage(QWidget):
         self._busy = False
         self._online = False
         self._connecting = False
+        self._last_connect_done = 0.0
         self._upgrading = False
         self._calib = None
         self._sdk_warned = False
@@ -406,6 +408,10 @@ class GripperPage(QWidget):
         if self._connecting or self._upgrading:
             return
         if self._worker.online:
+            # Swallow the second click of a double-click that was queued while
+            # the synchronous open() blocked the GUI thread.
+            if time.monotonic() - self._last_connect_done < 0.35:
+                return
             self._connecting = True
             self._refresh()
             try:
@@ -439,6 +445,8 @@ class GripperPage(QWidget):
             QMessageBox.critical(self, i18n.tr("夹爪连接失败"), message)
         finally:
             self._connecting = False
+            if self._worker.online:
+                self._last_connect_done = time.monotonic()
             self._refresh()
 
     # ---------------- 动作 ----------------
@@ -521,6 +529,13 @@ class GripperPage(QWidget):
         self._worker.save_calibration(path, cb=self.task_done.emit)
 
     def _on_task(self, res):
+        if not self._worker.online:
+            # A queued Qt signal from the previous session must not touch the
+            # new/offline UI state.
+            self._pending_calib_refresh = False
+            self._busy = False
+            self._refresh()
+            return
         if self._pending_calib_refresh:
             self._pending_calib_refresh = False
             if res.ok and not isinstance(res.value, dict):
@@ -605,6 +620,7 @@ class GripperPage(QWidget):
 
     def _clear_telemetry(self) -> None:
         self._busy = False
+        self._pending_calib_refresh = False
         for lb in (self.pos_lbl, self.force_lbl, self.tau_lbl,
                    self.temp_lbl, self.err_lbl, self.fresh_lbl):
             lb.setText("—")

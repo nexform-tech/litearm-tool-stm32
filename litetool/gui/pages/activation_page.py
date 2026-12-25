@@ -689,10 +689,10 @@ def _tool_identification() -> str:
 
 
 def _tool_version() -> str:
-    """安装后的包版本；源码运行（未安装）时为空串 —— 诊断字段允许缺省。"""
+    """发行版版本（冻结包读 build_version.txt / 源码读 metadata）。"""
     try:
-        from importlib.metadata import version
-        return str(version("litearm-tool-stm32"))
+        from litetool._version import tool_version
+        return tool_version()
     except Exception:  # noqa: BLE001
         return ""
 

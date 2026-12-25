@@ -433,14 +433,31 @@ class _StopFalseGrip(FakeGrip):
         return False
 
 
-def test_stop_now_reports_stop_false_on_idle_gripper():
+def test_stop_now_on_disabled_idle_gripper_is_success():
+    """`LiteGrip.stop()` returns False when already disabled: not an error."""
     w = GripperWorker(factory=lambda **kw: _StopFalseGrip(), poll_s=0.02)
     try:
         w.open()
+        assert wait_for(lambda: w.state is not None)
+        ok, why = w.stop_now()
+        assert ok, why
+        assert "无需释放" in why or "nothing to release" in why
+        assert "disable" not in w.grip.calls
+    finally:
+        w.close()
+
+
+def test_stop_now_reports_stop_false_on_enabled_gripper():
+    grip = _StopFalseGrip()
+    grip.enabled = True
+    w = GripperWorker(factory=lambda **kw: grip, poll_s=0.02)
+    try:
+        w.open()
+        assert wait_for(lambda: w.state is not None and w.state.is_enabled)
         ok, why = w.stop_now()
         assert not ok
         assert "stop()" in why and "False" in why
-        assert "disable" not in w.grip.calls
+        assert "disable" not in grip.calls
     finally:
         w.close()
 

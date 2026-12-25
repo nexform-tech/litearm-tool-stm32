@@ -1,6 +1,6 @@
-"""LiteGrip 夹爪会话 —— CAN 上的独立设备，不与机械臂串口共用。
+"""LiteGrip 夹爪会话 —— 独立设备，不与机械臂串口共用。
 
-设计参照 `SdkWorker`，但夹爪走 SocketCAN，有自己的线程与任务队列：
+设计参照 `SdkWorker`，但夹爪有自己的线程与任务队列：
 
 * GUI 只投任务、只读状态快照；所有 `LiteGrip` 调用都在夹爪线程上执行；
 * 空闲时按 `poll_s` 取状态（`get_state(wait=True)` 最多等 50 ms）；
@@ -8,25 +8,27 @@
   在最后一帧控制帧后约 100 ms 自锁通信丢失故障（`err=0x0D`），状态帧不能代替
   控制帧；
 * 急停/释放走**旁路** `stop()`：零力矩帧，不排队等一条长 `grasp` 走完；
-* 仅 Linux：SDK 只支持 SocketCAN，Windows 明确不可用。
+* 通道：Linux 可用 SocketCAN（`can0` 等，旧固件）；新固件的板载夹爪 CDC 串口
+  （`interface 3`，Windows 为 `COMx`）在所有平台可用。
 
-`litegrip` 是可选依赖（`requirements-gripper.txt`）。没装/不在 Linux 时构造
-本类不会失败，`available()` 会给出原因，页面据此禁用连接。
+`litegrip` 是可选依赖（`requirements-gripper.txt`）。没装时构造本类不会失败，
+`available()` 会给出原因，页面据此禁用连接。
 """
 from __future__ import annotations
 
 from litetool import i18n
 
 import queue
-import sys
 import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from litearm.transport import usb_interface_number
+
 __all__ = ["GripperWorker", "GripperTaskResult", "GripperUnavailable",
-           "list_channels"]
+           "list_channels", "list_serial_channels"]
 
 #: ``ARPHRD_CAN``, the ``type`` value ``/sys/class/net/<dev>/type`` reports for a
 #: SocketCAN interface. Enumerating through this rather than trying ``can0``,
@@ -38,6 +40,13 @@ ARPHRD_CAN = 280
 #: enumeration can be tested against a fake tree instead of the test machine's
 #: real interfaces.
 SYS_CLASS_NET = "/sys/class/net"
+
+#: 板载复合 USB (gs_usb + CDC) 的 VID:PID
+USB_VID = 0x1D50
+USB_PID = 0x606F
+
+#: 夹爪 CDC 的 USB 接口号（MI_03）；机械臂是 interface 1，绝不混入。
+GRIPPER_USB_INTERFACE = 3
 
 #: 空闲保活帧的间隔。DM4310 在最后一帧**控制帧**后约 100 ms 自锁通信丢失故障
 #: （`err = 0x0D`，见 litegrip-python 的 trajectory.py / gripper.py）；20 ms 留
@@ -72,8 +81,36 @@ def list_channels(sys_class_net: str = SYS_CLASS_NET) -> list:
     return out
 
 
+def list_serial_channels() -> list[str]:
+    """板载夹爪 CDC 串口（interface 3）的设备名，按名称排序。
+
+    只认 VID:PID ``1D50:606F`` 且 USB 接口号为 3 的端口：同 VID:PID 的
+    interface 1 是机械臂 CDC，绝不列成夹爪通道。pyserial 未安装或枚举
+    出错时返回空列表（页面回退到 Linux CAN 接口或手输）。
+    """
+    try:
+        from serial.tools import list_ports
+    except Exception:  # noqa: BLE001 - pyserial 缺失按没有串口处理
+        return []
+    try:
+        rows = list_ports.comports()
+        out = []
+        for p in rows:
+            if (getattr(p, "vid", None) != USB_VID
+                    or getattr(p, "pid", None) != USB_PID):
+                continue
+            if usb_interface_number(p) != GRIPPER_USB_INTERFACE:
+                continue
+            dev = getattr(p, "device", None)
+            if dev:
+                out.append(dev)
+    except Exception:  # noqa: BLE001 - 枚举失败按没有串口处理
+        return []
+    return sorted(out)
+
+
 class GripperUnavailable(RuntimeError):
-    """夹爪 SDK 不可用（平台不对/未安装）。"""
+    """夹爪 SDK 不可用（未安装/装载失败）。"""
 
 
 @dataclass
@@ -135,9 +172,11 @@ def _refresh_status(grip: Any) -> bool:
 
 
 def availability() -> tuple:
-    """`(可用, 原因)` —— 页面在构造时显示原因，不靠用户猜。"""
-    if not sys.platform.startswith("linux"):
-        return False, i18n.tr("LiteGrip 仅支持 Linux（SocketCAN）")
+    """`(可用, 原因)` —— 页面在构造时显示原因，不靠用户猜。
+
+    只检查 `litegrip` 能否导入；不再按平台拒绝（新固件夹爪走 CDC 串口，
+    Windows 同样可用）。
+    """
     try:
         import litegrip  # noqa: F401
     except Exception as e:  # noqa: BLE001 - 未安装/装载失败都按不可用

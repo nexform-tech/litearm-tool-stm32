@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import os
+import sys
 import threading
 import time
+import types
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -11,7 +13,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 
 from litetool import i18n
-from litetool.gripper import GripperTaskResult, GripperWorker
+from litetool.gripper import GripperTaskResult, GripperWorker, availability
 from tests.fake_arm import wait_for
 
 
@@ -390,6 +392,34 @@ def test_calibration_path_wins_over_mount():
     try:
         w.open(mount="reverse", calibration_path="/tmp/cal.json")
         assert ("load_calibration", "/tmp/cal.json", None) in grip.calls
+    finally:
+        w.close()
+
+
+def test_availability_accepts_windows_when_litegrip_is_installed(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setitem(sys.modules, "litegrip", types.ModuleType("litegrip"))
+    assert availability() == (True, "")
+
+
+def test_availability_reports_missing_litegrip_on_windows(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setitem(sys.modules, "litegrip", None)
+    ok, why = availability()
+    assert not ok
+    assert "litegrip-python" in why
+
+
+def test_open_passes_serial_channel_to_factory():
+    seen = {}
+    grip = FakeGrip()
+    def factory(**kwargs):
+        seen.update(kwargs)
+        return grip
+    w = GripperWorker(factory=factory, poll_s=0.02)
+    try:
+        w.open(channel="COM5")
+        assert seen["channel"] == "COM5"
     finally:
         w.close()
 

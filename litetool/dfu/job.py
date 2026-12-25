@@ -205,6 +205,96 @@ def run_upgrade(*, blob: bytes, base: int, summary, hooks: UpgradeHooks,
                   version=version, port=port, warning=warning)
 
 
+# ---------------------------------------------------------------------------
+# 擦除授权 —— 授权记录在扇区 6（0x080C0000），固件没有擦除命令，唯一物理路径
+# 是进 ROM bootloader 用 DFU 擦掉整个扇区。扇区 7（0x080E0000）是标定/参数，
+# 绝不能碰；`erase_license()` 只擦扇区 6，且只走 `erase_sector_verified()`。
+# ---------------------------------------------------------------------------
+
+PHASE_ERASE_LICENSE = "erase_license"
+
+REASON_ERASE_FAILED = "erase_failed"
+REASON_ERASE_NOT_CONFIRMED = "erase_not_confirmed"
+REASON_LICENSE_READ_FAILED = "license_read_failed"
+
+
+class LicenseEraseHooks(Protocol):
+    """擦除授权要的七个动作 —— 与升级共用失能/进 DFU/等待/复位/重连。"""
+
+    def disarm(self) -> None:
+        """失能全部关节。跳转会停 TIM3，使能状态下进 DFU 会让臂下垂。"""
+
+    def enter_dfu(self) -> None:
+        """发 `CMD_ENTER_DFU (0x15)` 并等设备离开 CDC。"""
+
+    def wait_for_dfu(self, is_cancelled: Callable[[], bool]) -> None:
+        """等 `0483:DF11` 可用并打开会话。"""
+
+    def erase_license(self) -> None:
+        """**只擦扇区 6**（许可证），不得触碰扇区 7（标定）。不可取消。"""
+
+    def detach(self) -> None:
+        """让设备离开 DFU 并复位回应用。"""
+
+    def reconnect(self, is_cancelled: Callable[[], bool]) -> Tuple[str, str]:
+        """等 CDC 回来并建立新会话 → `(端口, 固件版本串)`。"""
+
+    def verify_erased(self) -> None:
+        """回读授权记录；仍为已激活则抛 `UpgradeError`。ACK/擦除动作本身不算判据。"""
+
+
+def run_license_erase(*, hooks: LicenseEraseHooks,
+                      emit: Callable[[Progress], None],
+                      is_cancelled: Callable[[], bool] = lambda: False) -> Result:
+    """擦除授权扇区并把设备接回应用态。**不抛异常** —— 一切终局都折成 `Result`。
+
+    ⚠ 成功判据是 `verify_erased()` 的回读（`state == 0`），不是擦除命令返回：
+    擦除中途失败时扇区可能只有一半被擦，只有设备重新启动后的 `0x2F` 能证明结果。
+    """
+    def note(phase: str, detail: str = "") -> None:
+        emit(Progress(phase, detail=detail))
+
+    if is_cancelled():
+        return Result(False, REASON_CANCELLED, i18n.tr("已取消（尚未开始）"))
+
+    in_dfu = False
+    try:
+        note(PHASE_DISARM, i18n.tr("失能全部关节（进 bootloader 前必须失能）"))
+        hooks.disarm()
+
+        # ⚠ 先置位再发：ACK{0x15} 可能被应答 FIFO 丢掉而板子照样跳走
+        #   （与 `run_upgrade` 同一个已知边界）。失败收尾必须去 detach。
+        note(PHASE_ENTER_DFU, i18n.tr("发送 CMD_ENTER_DFU (0x15)"))
+        in_dfu = True
+        hooks.enter_dfu()
+
+        note(PHASE_WAIT_DFU, i18n.tr("等待 DFU 设备 (0483:DF11) 枚举"))
+        hooks.wait_for_dfu(is_cancelled)
+
+        # 擦除相位内**不查取消**：擦一半比擦完更糟（与烧录相位同一纪律）。
+        note(PHASE_ERASE_LICENSE, i18n.tr("擦除授权扇区 6 (0x080C0000)"))
+        hooks.erase_license()
+
+        note(PHASE_DETACH, i18n.tr("复位回应用"))
+        hooks.detach()
+        in_dfu = False
+
+        note(PHASE_RECONNECT, i18n.tr("等待串口重新枚举并重建会话"))
+        port, version = hooks.reconnect(is_cancelled)
+
+        note(PHASE_ERASE_LICENSE, i18n.tr("回读授权记录，确认已回到未激活"))
+        hooks.verify_erased()
+    except UpgradeError as e:
+        return _fail(e.reason, str(e), hooks, in_dfu, note)
+    except Exception as e:                                     # noqa: BLE001
+        return _fail(REASON_ERASE_FAILED, f"{type(e).__name__}: {e}",
+                     hooks, in_dfu, note)
+
+    note(PHASE_DONE, i18n.tr("擦除完成 · 设备已回到未激活"))
+    return Result(True, None, i18n.tr("授权记录已擦除并回读确认"),
+                  version=version, port=port)
+
+
 def _fail(reason: str, message: str, hooks: UpgradeHooks, in_dfu: bool,
           note: Callable[..., None]) -> Result:
     """失败收尾：**尽力把设备拉出 DFU**，然后把失败如实交出去。

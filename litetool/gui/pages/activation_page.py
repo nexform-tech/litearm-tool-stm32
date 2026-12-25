@@ -22,10 +22,14 @@ from typing import Any, Callable, Dict, Optional, Tuple
 
 from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtWidgets import (QCheckBox, QFormLayout, QGridLayout, QGroupBox,
-                             QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
-                             QPushButton, QVBoxLayout, QWidget)
+                             QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+                             QMessageBox, QPlainTextEdit, QPushButton,
+                             QVBoxLayout, QWidget)
 
 from litetool import activation, i18n
+from litetool.dfu import controller as dfu_controller
+from litetool.dfu import engine as dfu_engine
+from litetool.dfu import job as dfu_job
 from litetool.gui.i18n_ui import TrButton, TrCheckBox, TrGroupBox, TrLabel
 from litetool.license_io import read_record, uid_of, write_license
 
@@ -33,6 +37,17 @@ STATE_TEXT = {
     "not_activated": "未激活",
     "activated": "已激活",
     "activated_factory": "已激活（产线模式）",
+}
+
+#: 擦除授权的相位短文案（`job.PHASES` 的协议名 → 操作员看的词）。
+ERASE_PHASE_TEXT = {
+    dfu_job.PHASE_DISARM: "失能机械臂",
+    dfu_job.PHASE_ENTER_DFU: "进入 bootloader",
+    dfu_job.PHASE_WAIT_DFU: "等待 DFU 设备",
+    dfu_job.PHASE_ERASE_LICENSE: "擦除授权扇区",
+    dfu_job.PHASE_DETACH: "复位回应用",
+    dfu_job.PHASE_RECONNECT: "重新连接控制器",
+    dfu_job.PHASE_DONE: "完成",
 }
 
 #: 隐私政策在服务站点上（站点上线前这个地址是 404，文案本身待法务定稿）。
@@ -70,11 +85,24 @@ class ActivationPage(QWidget):
 
     #: 网络段结束 → GUI 线程（跨线程 emit 是 Qt 的安全用法）。
     net_done = pyqtSignal(object, object)
+    #: DFU 擦除线程 → GUI 线程（与固件页同一套：后台线程只发信号）。
+    erase_progress = pyqtSignal(object)
+    erase_result = pyqtSignal(object)
+    erase_upgrading = pyqtSignal(bool)
+    #: 擦除线程请求界面线程去重连（阻塞 RPC 的请求半边）。
+    reconnect_requested = pyqtSignal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._submit: Optional[Callable[..., Any]] = None
         self._log: Callable[[str], None] = lambda _m: None
+        self._worker: Any = None
+        self._engine = dfu_engine
+        self._upgrading_cb: Callable[[bool], None] = lambda _b: None
+        self._erase_controller: Optional[dfu_controller.UpgradeController] = None
+        self._erasing = False
+        self._reconnect_event = threading.Event()
+        self._reconnect_result: Optional[tuple] = None
         self._online = False
         self._enabled = False
         self._busy = False
@@ -91,6 +119,9 @@ class ActivationPage(QWidget):
         self._url = activation.activation_url()
         self._build_ui()
         self.net_done.connect(self._on_net_done)
+        self.erase_progress.connect(self._on_erase_progress)
+        self.erase_result.connect(self._on_erase_result)
+        self.erase_upgrading.connect(self._on_erase_upgrading)
 
     # ------------------------------------------------------------------ 注入
     def set_submit(self, fn: Callable[..., Any]) -> None:
@@ -98,6 +129,18 @@ class ActivationPage(QWidget):
 
     def set_log(self, fn: Callable[[str], None]) -> None:
         self._log = fn
+
+    def set_worker(self, worker: Any) -> None:
+        """`SdkWorker`：擦除要先失能、再发 0x15，和升级页共用同一条会话。"""
+        self._worker = worker
+
+    def set_upgrading_cb(self, fn: Callable[[bool], None]) -> None:
+        """擦除开始/结束 → 主窗口锁/解锁顶栏与运动入口（与固件升级同一套）。"""
+        self._upgrading_cb = fn
+
+    def set_engine(self, engine_module: Any) -> None:
+        """测试注入 `litetool.dfu.fake.FakeEngine`；生产用默认的真引擎。"""
+        self._engine = engine_module
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self):
@@ -149,6 +192,18 @@ class ActivationPage(QWidget):
         self.record_hint.setWordWrap(True)
         self.record_hint.setStyleSheet("color:#8a97a4;font-size:12px;")
         rec_lay.addWidget(self.record_hint)
+        # 擦除授权：只有"已激活"时才出现。擦除走 DFU 物理擦扇区 6，不可逆。
+        self.btn_erase = TrButton("擦除授权…")
+        self.btn_erase.clicked.connect(self._on_erase)
+        self.erase_lbl = QLabel("")
+        self.erase_lbl.setWordWrap(True)
+        self.erase_lbl.setStyleSheet("color:#ffd166;font-size:12px;")
+        self.erase_lbl.setVisible(False)
+        erase_row = QHBoxLayout()
+        erase_row.addWidget(self.btn_erase)
+        erase_row.addStretch(1)
+        rec_lay.addLayout(erase_row)
+        rec_lay.addWidget(self.erase_lbl)
 
         # ---- 注册表单 ----
         self.form_box = TrGroupBox("在线激活（未激活设备）")
@@ -554,6 +609,115 @@ class ActivationPage(QWidget):
             self.record_hint.setText(i18n.tr("连接设备后点「读取授权记录」。"))
         self._set_busy(self._busy)
 
+    # ------------------------------------------------------------------ 擦除授权
+    def _on_erase(self):
+        """擦除授权记录 —— 两道确认，然后交给 DFU 线程。不可逆。"""
+        if self._busy or self._erasing:
+            return
+        if not self._online:
+            self._show_erase(i18n.tr("未连接设备，无法擦除。"))
+            return
+        record = self._record
+        if not (record and record.get("supported") is True
+                and record.get("activated")):
+            self._show_erase(i18n.tr("只有已激活的设备才需要擦除授权。"))
+            return
+        if self._enabled:
+            # 擦除要进 bootloader；带着使能跳转会停 TIM3，电机 100ms 后松开。
+            self._show_erase(i18n.tr(
+                "设备已使能 —— 请先在「整机」页失能，再擦除授权。"))
+            return
+        if self._worker is None:
+            self._show_erase(i18n.tr("没有可用的设备会话 —— 请重新连接。"))
+            return
+
+        uid = record.get("uid") or "—"
+        if QMessageBox.warning(
+                self, i18n.tr("擦除授权记录"),
+                i18n.tr(
+                    "这会永久擦除扇区 6 上的授权记录（UID {uid}），"
+                    "设备将回到未激活，必须重新签发凭据才能再次使能。\n\n"
+                    "只擦许可证扇区，不动标定参数；操作不可逆，执行前必须已失能。\n\n"
+                    "确认继续？", uid=uid),
+                QMessageBox.Ok | QMessageBox.Cancel,
+                QMessageBox.Cancel) != QMessageBox.Ok:
+            return
+        answer, ok = QInputDialog.getText(
+            self, i18n.tr("再次确认擦除授权"),
+            i18n.tr("请输入「{word}」以确认（区分大小写）：",
+                    word=i18n.tr("擦除")))
+        if not ok:
+            return
+        if answer.strip() != i18n.tr("擦除"):
+            self._show_erase(i18n.tr("确认词不匹配，已取消。"))
+            return
+        self._start_erase(uid)
+
+    def _start_erase(self, uid: str):
+        if self._worker is None:
+            return
+        self._erasing = True
+        self._set_busy(True)
+        self.erase_lbl.setVisible(True)
+        self.erase_lbl.setText(i18n.tr("准备擦除…"))
+        self._log(i18n.tr("[WARN] 开始擦除授权记录 (UID {uid})", uid=uid))
+        self._erase_controller = dfu_controller.UpgradeController(
+            sdk=self._worker, engine_module=self._engine,
+            reconnect=self._reconnect_rpc,
+            on_progress=self.erase_progress.emit,
+            on_result=self.erase_result.emit,
+            on_log=self._log,
+            on_upgrading=self.erase_upgrading.emit)
+        self._erase_controller.start_license_erase()
+
+    def _show_erase(self, text: str):
+        self.erase_lbl.setVisible(True)
+        self.erase_lbl.setText(text)
+
+    def _on_erase_progress(self, progress) -> None:
+        phase = getattr(progress, "phase", "")
+        label = ERASE_PHASE_TEXT.get(phase)
+        base = i18n.tr(label) if label else i18n.tr("处理中")
+        detail = i18n.safe_detail(getattr(progress, "detail", "") or "")
+        self.erase_lbl.setText(f"{base}… {detail}".strip())
+
+    def _on_erase_result(self, result) -> None:
+        self._erasing = False
+        self._set_busy(False)
+        if getattr(result, "ok", False):
+            self.erase_lbl.setText(i18n.tr(
+                "擦除完成 —— 设备已回到未激活；如需使用请重新激活。"))
+            self._log(i18n.tr("[OK] 授权记录已擦除并通过回读确认"))
+            # 回读结果就是新的记录；刷新会把 UID/状态重新画出来。
+            self._record = None
+            self.refresh()
+            return
+        message = i18n.safe_detail(getattr(result, "message", "") or "") \
+            or i18n.tr("未知错误")
+        self.erase_lbl.setText(i18n.tr("擦除失败：{msg}", msg=message))
+        self._log(i18n.tr("[ERR] 擦除授权失败: {msg}", msg=message))
+
+    def _on_erase_upgrading(self, active: bool) -> None:
+        """擦除期间与升级同等对待：锁连接/解锁，顶栏说明原因。"""
+        self._upgrading_cb(bool(active))
+
+    # ---- 擦除线程 → 界面线程的阻塞重连 RPC（与固件页同一套） ----
+    def reconnect_finished(self, ok: bool, port: str, firmware: str,
+                           error: str) -> None:
+        self._reconnect_result = (bool(ok), str(port or ""),
+                                  str(firmware or ""), str(error or ""))
+        self._reconnect_event.set()
+
+    def _reconnect_rpc(self, hint: str) -> tuple:
+        self._reconnect_event.clear()
+        self._reconnect_result = None
+        self.reconnect_requested.emit(str(hint or ""))
+        if not self._reconnect_event.wait(
+                dfu_controller.RECONNECT_RPC_TIMEOUT_S):
+            return (False, "", "", i18n.tr("界面没有响应重连请求"))
+        return self._reconnect_result or (
+            False, "", "", i18n.tr("没有重连结果"))
+
     def _copy_uid(self):
         from PyQt5.QtWidgets import QApplication
         uid = self.uid_lbl.text()
@@ -604,6 +768,27 @@ class ActivationPage(QWidget):
         self.btn_activate.setToolTip(self._submit_tooltip())
         uid = self.uid_lbl.text()
         self.btn_copy_uid.setEnabled(bool(uid) and uid != "—")
+
+        # 擦除授权：只对已激活设备出现；使能/忙/离线时禁用并说明原因。
+        activated = bool(self._record and self._record.get("supported") is True
+                         and self._record.get("activated"))
+        self.btn_erase.setVisible(activated)
+        self.btn_erase.setEnabled(activated and self._online
+                                  and not self._busy and not self._erasing
+                                  and not self._enabled)
+        if not activated:
+            tip = ""
+        elif self._erasing:
+            tip = i18n.tr("正在擦除…")
+        elif not self._online:
+            tip = i18n.tr("未连接设备")
+        elif self._enabled:
+            tip = i18n.tr("设备已使能 —— 请先在「整机」页失能")
+        elif self._busy:
+            tip = i18n.tr("正在处理…")
+        else:
+            tip = i18n.tr("擦除授权记录（DFU 物理擦除，不可逆）")
+        self.btn_erase.setToolTip(tip)
 
     def _clear_record_display(self):
         self.uid_lbl.setText("—")

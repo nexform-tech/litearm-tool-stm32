@@ -365,8 +365,13 @@ class MainWindow(QMainWindow):
             lambda m: self._log(m, category="installation"))
         self.pages["install"].set_submit(self._submit)
         self.pages["gripper"].set_log(self._log)
-        self.pages["activation"].set_log(self._log)
-        self.pages["activation"].set_submit(self._submit)
+        act = self.pages["activation"]
+        act.set_log(self._log)
+        act.set_submit(self._submit)
+        act.set_worker(self.worker)
+        act.set_upgrading_cb(
+            lambda active: self._set_upgrading(active, "擦除授权"))
+        act.reconnect_requested.connect(self._reconnect_after_erase)
         fw = self.pages["firmware"]
         fw.set_log(self._log)
         fw.set_worker(self.worker)
@@ -651,22 +656,28 @@ class MainWindow(QMainWindow):
         self._apply_busy()
 
     # ================= 固件升级（USB DFU） =================
-    def _set_upgrading(self, active: bool):
-        """升级期间锁死连接/解锁入口 —— 设备在 bootloader 里，普通命令一律不可达。"""
+    def _set_upgrading(self, active: bool, label: str = "固件升级"):
+        """DFU 维护期间锁死连接/解锁入口 —— 设备在 bootloader 里，普通命令一律不可达。
+
+        `label` 让擦除授权复用同一套看护：顶栏要说"擦除授权中"，不能都说成升级。
+        """
         active = bool(active)
         self._upgrading = active
         if active:
             self.btn_conn.setEnabled(False)
             self.unlock_cb.setEnabled(False)
-            self._relock(i18n.tr("固件升级"))
+            self._relock(i18n.tr(label))
             self.btn_conn.setText(i18n.tr("连接"))
-            self.dot.setText(i18n.tr("● 升级中"))
+            self.dot.setText(i18n.tr("● {label}中", label=i18n.tr(label)))
             self.dot.setStyleSheet("color:#ffd166;font-weight:bold;")
-            self.fw_lbl.setText(i18n.tr("固件: 升级中"))
-            self._log(i18n.tr("[INFO] 固件升级期间：连接/解锁已禁用，升级结束后自动恢复"))
+            self.fw_lbl.setText(i18n.tr("固件: {label}中", label=i18n.tr(label)))
+            self._log(i18n.tr(
+                "[INFO] {label}期间：连接/解锁已禁用，结束后自动恢复",
+                label=i18n.tr(label)))
         else:
             self.unlock_cb.setEnabled(True)
-            self._apply_online(self.worker.online, i18n.tr("升级结束"))
+            self._apply_online(self.worker.online,
+                               i18n.tr("{label}结束", label=i18n.tr(label)))
 
     def _upgrade_candidates(self, hint: str | None) -> list:
         """升级后重连候选：上次的端口 → 板载 CDC。端口名重枚举后会变，所以必须发现。"""
@@ -683,11 +694,20 @@ class MainWindow(QMainWindow):
 
     def _reconnect_after_upgrade(self, hint: str):
         """由升级线程通过信号请求，在 GUI 线程上真正重连 —— 保证 online 信号有顺序。"""
-        fw = self.pages["firmware"]
+        self._reconnect_after_dfu(
+            hint, self.pages["firmware"].reconnect_finished, "升级")
+
+    def _reconnect_after_erase(self, hint: str):
+        """擦除授权后同样要重建会话，才能回读授权记录并更新界面。"""
+        self._reconnect_after_dfu(
+            hint, self.pages["activation"].reconnect_finished, "擦除授权")
+
+    def _reconnect_after_dfu(self, hint: str, finish, label: str):
         try:
             self.worker.close()
         except Exception as e:  # noqa: BLE001
-            self._log(i18n.tr("[WARN] 升级重连前关闭串口失败: {err}", err=e))
+            self._log(i18n.tr("[WARN] {label}重连前关闭串口失败: {err}",
+                              label=i18n.tr(label), err=e))
         last = ""
         for port in self._upgrade_candidates(hint or self._last_port):
             try:
@@ -695,16 +715,19 @@ class MainWindow(QMainWindow):
                 self.worker.open(port)
             except Exception as e:  # noqa: BLE001 - 设备还没回来是预期结局
                 last = f"{port}: {type(e).__name__}: {e}"
-                self._log(i18n.tr("[WARN] 升级后重连失败 {detail}", detail=last))
+                self._log(i18n.tr("[WARN] {label}后重连失败 {detail}",
+                                  label=i18n.tr(label), detail=last))
                 continue
             self._refresh_ports()
-            fw.reconnect_finished(True, port, self.worker.firmware, "")
-            self._log(i18n.tr("[OK] 升级后已重新连接: {port} · {fw}",
-                              port=port, fw=self.worker.firmware))
+            finish(True, port, self.worker.firmware, "")
+            self._log(i18n.tr("[OK] {label}后已重新连接: {port} · {fw}",
+                              label=i18n.tr(label), port=port,
+                              fw=self.worker.firmware))
             return
         missing = i18n.tr("没有发现 STM32 CDC 设备")
-        fw.reconnect_finished(False, "", "", last or missing)
-        self._log(i18n.tr("[ERR] 升级后重连失败: {detail}", detail=last or missing))
+        finish(False, "", "", last or missing)
+        self._log(i18n.tr("[ERR] {label}后重连失败: {detail}",
+                          label=i18n.tr(label), detail=last or missing))
 
     # ================= 运动解锁（全局一把） =================
     def _on_unlock(self, checked: bool):

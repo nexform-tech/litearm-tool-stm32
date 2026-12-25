@@ -23,7 +23,7 @@ from typing import Any, Callable, Optional, Tuple
 
 import litearm as pa
 
-from . import engine, job
+from . import access, engine, job
 
 #: 等 `0483:DF11` 枚举出来的上限（秒）。与 studio 的 `DFU_APPEAR_TIMEOUT_S` 同值。
 DFU_APPEAR_TIMEOUT_S = 10.0
@@ -101,6 +101,22 @@ class UpgradeController:
         self._thread.start()
         return True
 
+    def start_license_erase(self) -> bool:
+        """预检 → 起擦除线程 → 立刻返回。预检失败走 `on_result`，不进入维护态。"""
+        if self.is_running():
+            return False
+        try:
+            self._precheck_license_erase()
+        except job.UpgradeError as e:
+            self._on_result(job.Result(False, e.reason, str(e)))
+            return False
+        self._cancel.clear()
+        self._thread = threading.Thread(
+            target=self._run_erase, name="litearm-erase-license", daemon=True)
+        self._on_upgrading(True)
+        self._thread.start()
+        return True
+
     # ------------------------------------------------------------------ 预检
     def _precheck(self, from_dfu: bool) -> None:
         """在任何硬件动作之前说清缺什么 —— 尤其不能等跳进 DFU 才发现没引擎。"""
@@ -117,6 +133,17 @@ class UpgradeController:
             raise job.UpgradeError(
                 "not_connected", i18n.tr("机械臂未连接 —— 请先连接设备"))
 
+    def _precheck_license_erase(self) -> None:
+        """擦除前能离线判定的都判掉 —— 尤其 udev 权限：进去出不来最糟。"""
+        if not self._engine.available():
+            raise job.UpgradeError("engine_unavailable", self._engine.backend_status())
+        if not getattr(self._sdk, "online", False):
+            raise job.UpgradeError(
+                "not_connected", i18n.tr("机械臂未连接 —— 请先连接设备"))
+        blocker = access.preflight_dfu_access()
+        if blocker:
+            raise job.UpgradeError("dfu_permission_denied", blocker)
+
     # ------------------------------------------------------------------ 线程主体
     def _run(self, blob: bytes, base: int, summary: Any, from_dfu: bool) -> None:
         """**不许让异常逃出去** —— 逃出去操作员就看不到是哪一步坏的。"""
@@ -127,6 +154,22 @@ class UpgradeController:
                 from_dfu=from_dfu)
         except Exception as e:                                     # noqa: BLE001
             result = job.Result(False, "flash_failed", f"{type(e).__name__}: {e}")
+        finally:
+            self._dfu_session = None
+        try:
+            self._on_result(result)
+        finally:
+            self._on_upgrading(False)
+
+    def _run_erase(self) -> None:
+        """擦除线程主体 —— 与 `_run` 同一纪律：异常不许逃出去。"""
+        try:
+            result = job.run_license_erase(
+                hooks=self, emit=self._on_progress,
+                is_cancelled=self._cancel.is_set)
+        except Exception as e:                                     # noqa: BLE001
+            result = job.Result(False, job.REASON_ERASE_FAILED,
+                                f"{type(e).__name__}: {e}")
         finally:
             self._dfu_session = None
         try:
@@ -237,6 +280,46 @@ class UpgradeController:
         # 再拦一道 —— 许可证与出厂标定只存在于设备上, 擦掉不可恢复。
         self._dfu_session.flash(blob, base, progress=on_progress,
                                 param_policy="abort", verify=True)
+
+    def erase_license(self) -> None:
+        """**只擦扇区 6**（许可证，0x080C0000），绝不动扇区 7（标定/参数）。
+
+        `erase_sector_verified()` 自带两条物理判据（忙时长下界 + 可读时读回全
+        0xFF），是引擎里唯一被真机事故验证过的擦除收口。
+        """
+        if self._dfu_session is None:
+            raise job.UpgradeError("dfu_device_absent",
+                                   i18n.tr("没有可用的 DFU 设备"))
+        try:
+            self._dfu_session.erase_sector_verified(
+                engine.LICENSE_SECTOR_START,
+                note=lambda text: self._on_progress(
+                    job.Progress(job.PHASE_ERASE_LICENSE, detail=text)))
+        except Exception as e:                                     # noqa: BLE001
+            raise job.UpgradeError(
+                job.REASON_ERASE_FAILED,
+                i18n.tr("擦除授权扇区失败: {err}", err=e)) from None
+
+    def verify_erased(self) -> None:
+        """回读授权记录 —— 仍为已激活（或读不到）都算失败。
+
+        ⚠ 这是整条流程**唯一**的成功判据：擦除命令返回 bStatus=0、甚至读回全
+        0xFF，都不如设备重新启动后的 `0x2F` 能说明"它真的回到未激活了"。
+        """
+        try:
+            info = self._sdk_task(i18n.tr("回读授权记录"),
+                                  lambda arm: arm.license())
+        except Exception as e:                                     # noqa: BLE001
+            raise job.UpgradeError(
+                job.REASON_LICENSE_READ_FAILED,
+                i18n.tr("擦除后回读授权记录失败: {err}", err=e)) from None
+        if bool(getattr(info, "activated", True)):
+            state = getattr(info, "state", "?")
+            raise job.UpgradeError(
+                job.REASON_ERASE_NOT_CONFIRMED,
+                i18n.tr("擦除后回读仍为已激活 (state={state}) —— "
+                        "记录可能只被擦了一半，请重试或断电重上电后再试",
+                        state=state))
 
     def detach(self) -> None:
         """让设备离开 DFU 并复位回应用。失败收尾也走这里 —— 尽力而为，不抛。"""

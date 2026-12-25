@@ -2902,3 +2902,85 @@ EN = {'{0=v1 误差方向, 1=v2 SE1 速度方向, 2=drag 版(拖动用)}': '{0=v
  '{label}: 不是有效数字': '{label}: not a valid number',
  '{label}: 范围 [{lo}, {hi}] {unit}': '{label}: range [{lo}, {hi}] {unit}',
 }
+
+# 擦除授权（DFU 物理擦除扇区 6）—— 2026-12-15
+EN.update({
+    '升级': 'Upgrade',
+    '擦除授权': 'Erase authorization',
+    '[ERR] {label}后重连失败: {detail}':
+        '[ERR] Reconnect after {label} failed: {detail}',
+    '● {label}中': '● {label} in progress',
+    '固件: {label}中': 'Firmware: {label} in progress',
+    '[INFO] {label}期间：连接/解锁已禁用，结束后自动恢复':
+        '[INFO] During {label}: connect/unlock disabled; restored automatically '
+        'when done',
+    '{label}结束': '{label} finished',
+    '[OK] {label}后已重新连接: {port} · {fw}':
+        '[OK] Reconnected after {label}: {port} · {fw}',
+    '[WARN] {label}重连前关闭串口失败: {err}':
+        '[WARN] Failed to close the serial port before reconnecting after '
+        '{label}: {err}',
+    '[WARN] {label}后重连失败 {detail}':
+        '[WARN] Reconnect after {label} failed: {detail}',
+    '擦除授权扇区': 'Erase authorization sector',
+    '擦除授权…': 'Erase authorization…',
+    '再次确认擦除授权': 'Confirm erase authorization again',
+    '请输入「{word}」以确认（区分大小写）：':
+        'Type "{word}" to confirm (case-sensitive):',
+    '准备擦除…': 'Preparing to erase…',
+    '[WARN] 开始擦除授权记录 (UID {uid})':
+        '[WARN] Starting authorization erase (UID {uid})',
+    '处理中': 'Working',
+    '擦除失败：{msg}': 'Erase failed: {msg}',
+    '[ERR] 擦除授权失败: {msg}': '[ERR] Authorization erase failed: {msg}',
+    '未连接设备，无法擦除。': 'Device not connected; cannot erase.',
+    '只有已激活的设备才需要擦除授权。':
+        'Only an activated device can be erased.',
+    '设备已使能 —— 请先在「整机」页失能，再擦除授权。':
+        'Device is enabled — disable it on the Machine page before erasing.',
+    '没有可用的设备会话 —— 请重新连接。':
+        'No device session — reconnect first.',
+    '擦除授权记录': 'Erase authorization record',
+    '这会永久擦除扇区 6 上的授权记录（UID {uid}），设备将回到未激活，'
+    '必须重新签发凭据才能再次使能。\n\n只擦许可证扇区，不动标定参数；'
+    '操作不可逆，执行前必须已失能。\n\n确认继续？':
+        'This permanently erases the authorization record in sector 6 '
+        '(UID {uid}); the device returns to not activated and must be '
+        're-issued credentials before it can be enabled again.\n\n'
+        'Only the license sector is erased; calibration parameters are not '
+        'touched. This is irreversible and the arm must already be '
+        'disabled.\n\nContinue?',
+    '确认词不匹配，已取消。':
+        'Confirmation word did not match; cancelled.',
+    '擦除完成 —— 设备已回到未激活；如需使用请重新激活。':
+        'Erase complete — the device is back to not activated; activate it '
+        'again to use it.',
+    '[OK] 授权记录已擦除并通过回读确认':
+        '[OK] Authorization record erased and confirmed by read-back',
+    '正在擦除…': 'Erasing…',
+    '擦除授权记录（DFU 物理擦除，不可逆）':
+        'Erase authorization record (physical DFU sector erase, irreversible)',
+    '擦除完成 · 设备已回到未激活':
+        'Erase complete · device is not activated',
+    '授权记录已擦除并回读确认':
+        'Authorization record erased and confirmed by read-back',
+    '失能全部关节（进 bootloader 前必须失能）':
+        'Disable all joints (must be disabled before entering the bootloader)',
+    '擦除授权扇区 6 (0x080C0000)':
+        'Erase authorization sector 6 (0x080C0000)',
+    '回读授权记录，确认已回到未激活':
+        'Read back the authorization record to confirm it is not activated',
+    '回读授权记录': 'Read back authorization record',
+    '擦除后回读仍为已激活 (state={state}) —— 记录可能只被擦了一半，'
+    '请重试或断电重上电后再试':
+        'Read-back after erase still shows activated (state={state}) — the '
+        'record may be half-erased; retry, or power-cycle and retry',
+    '擦除授权扇区失败: {err}':
+        'Failed to erase the authorization sector: {err}',
+    '擦除后回读授权记录失败: {err}':
+        'Failed to read back the authorization record after erase: {err}',
+    '假件: 擦除失败 (扇区 0x{addr:08X})':
+        'Fake: erase failed (sector 0x{addr:08X})',
+    '擦除扇区 0x{addr:08X} (假件) ✓':
+        'Erased sector 0x{addr:08X} (fake) ✓',
+})

@@ -51,7 +51,7 @@ class FakeDfuDevice:
                  total_override: Optional[int] = None,
                  deny_open: bool = False):
         self.dev = dev
-        #: `"flash"` = 烧录时报错；`None` = 成功。故意只支持一种失败，够用即可。
+        #: `"flash"` = 烧录报错；`"erase"` = 擦授权扇区报错；`None` = 成功。
         self.fail = fail
         self.steps = max(1, int(steps))
         self.step_delay = float(step_delay)
@@ -64,6 +64,8 @@ class FakeDfuDevice:
         #: 最近一次 `flash()` 收到的 blob —— 测试用它断言"烧的正是上传的那份"。
         self.written: Optional[bytes] = None
         self.base: Optional[int] = None
+        #: 擦除授权时收到的扇区地址 —— 测试用它钉"只擦扇区 6"。
+        self.erased: list = []
 
     def open(self) -> "FakeDfuDevice":
         if self.deny_open:
@@ -93,6 +95,15 @@ class FakeDfuDevice:
         if progress:
             progress(total, total, i18n.tr(
                 "✓ 读回校验通过 ({n} B 逐字节一致, 假件)", n=total))
+
+    def erase_sector_verified(self, addr: int, note=None) -> None:
+        """与 `engine.DfuDevice.erase_sector_verified` 同形：记下地址供断言。"""
+        if self.fail == "erase":
+            raise FakeDfuError(i18n.tr("假件: 擦除失败 (扇区 0x{addr:08X})",
+                                       addr=addr))
+        self.erased.append(addr)
+        if note:
+            note(i18n.tr("擦除扇区 0x{addr:08X} (假件) ✓", addr=addr))
 
     def close(self) -> None:
         self.opened = False

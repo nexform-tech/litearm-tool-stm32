@@ -70,3 +70,36 @@ jobs:
         run: pytest -q
         env:
           QT_QPA_PLATFORM: offscreen
+
+  # aarch64 is a release target (ubuntu-22.04-arm in release.yml), and it takes a
+  # different dependency path: PyPI has no Linux aarch64 PyQt5 wheels, so the
+  # suite runs against the distro's python3-pyqt5 in a --system-site-packages
+  # venv. Test that path on every PR instead of discovering it at tag time.
+  # Arm64 hosted runners are available to public repositories only.
+  test-arm64:
+    name: test (arm64)
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install distro PyQt5
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            python3-venv python3-pyqt5 python3-pyqt5.qtsvg \
+            libegl1 libgl1 libxkbcommon-x11-0 libdbus-1-3
+
+      - name: Install
+        run: |
+          python3 -m venv --system-site-packages .venv
+          .venv/bin/pip install --upgrade pip
+          .venv/bin/pip install "litearm-python @ git+https://github.com/nexform-tech/litearm-python.git@0e43a2ffa5de1bdf34bf94360cc8df0b729da157"
+          # requirements.txt lists PyQt5>=5.15; the apt 5.15.6 already satisfies
+          # it, so pip leaves it alone and installs only the rest.
+          .venv/bin/pip install -r requirements.txt pytest
+
+      - name: Test
+        run: .venv/bin/python -m pytest -q
+        env:
+          QT_QPA_PLATFORM: offscreen

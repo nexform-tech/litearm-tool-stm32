@@ -7,8 +7,10 @@
 
 ## 关键决策与理由
 
-**onedir 而非 onefile**: GUI 应用用 onefile 每次启动都要把 ~200MB 解压到 /tmp
-(首启数秒), 且 `/tmp` 挂 `noexec` 的机器**直接跑不起来**。onedir 解包即用。
+**onedir 而非 onefile** (x86_64 默认): GUI 应用用 onefile 每次启动都要把 ~200MB
+解压到 /tmp (首启数秒), 且 `/tmp` 挂 `noexec` 的机器**直接跑不起来**。onedir 解包即用。
+**例外**: arm64 的交付要求是单个可执行文件, 所以 `LITEARM_ONEFILE=1` 走 onefile,
+由 build.sh 在 aarch64 上默认打开。
 
 **必须用"非可编辑安装"的 litearm 来打**: 本仓的 SDK 依赖平时是
 `pip install -e ../litearm-python`。editable 装法装的是一个 `__editable__*.pth` /
@@ -37,6 +39,12 @@ from pathlib import Path
 from PyInstaller.utils.hooks import collect_all
 
 ROOT = Path(SPECPATH).parent          # SPECPATH = <repo>/packaging
+
+# 单文件模式 (`LITEARM_ONEFILE=1`)。arm64 的交付要求就是**一个可执行文件**，所以
+# build.sh 在 aarch64 上默认开它；x86_64 仍走 onedir（release 里还要打 .deb）。
+# 取舍：onefile 每次启动先把整包解到 /tmp（arm64 板上首启数秒），且 /tmp 挂 noexec
+# 的机器直接跑不起来 —— 这是按交付形态做的选择，不是默认更优。
+ONEFILE = os.environ.get("LITEARM_ONEFILE") == "1"
 
 # 固件升级 (USB DFU)：`libusb-package` 把 libusb 放在包目录里，PyInstaller 不会
 # 自动跟进去；不显式收进来的话，打出来的包在 Windows 上会“枚举不到 DFU 设备”。
@@ -117,11 +125,7 @@ a.datas = [entry for entry in a.datas if not _drop_entry(entry)]
 
 pyz = PYZ(a.pure)
 
-exe = EXE(
-    pyz,
-    a.scripts,
-    [],
-    exclude_binaries=True,
+EXE_KW = dict(
     name="litearm-tool",
     debug=False,
     bootloader_ignore_signals=False,
@@ -134,11 +138,17 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
 )
-coll = COLLECT(
-    exe,
-    a.binaries,
-    a.datas,
-    strip=False,
-    upx=False,
-    name="litearm-tool",
-)
+
+if ONEFILE:
+    # 所有 binaries/datas 都进可执行文件；dist 下直接是一个文件。
+    exe = EXE(pyz, a.scripts, a.binaries, a.datas, [], **EXE_KW)
+else:
+    exe = EXE(pyz, a.scripts, [], exclude_binaries=True, **EXE_KW)
+    coll = COLLECT(
+        exe,
+        a.binaries,
+        a.datas,
+        strip=False,
+        upx=False,
+        name="litearm-tool",
+    )

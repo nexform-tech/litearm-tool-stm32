@@ -8,13 +8,21 @@
 #             releases nothing must not spend two runners on a build.
 #
 # The package job builds per platform:
-#   · ubuntu-22.04 — the portable tar.gz, plus a `.deb` built from the same
-#     onedir bundle. The .deb is the only artifact that can set the serial-port
-#     permission (a udev rule with uaccess, so no dialout group and no re-login),
-#     install the DFU rule and register a desktop entry. The host is pinned
-#     because the bundle's glibc floor is the build host's.
-#   · windows-latest — the onedir zip (the same layout `build-windows.ps1`
-#     produces locally).
+#   · ubuntu-22.04      — x86_64: the portable tar.gz, plus a `.deb` built from
+#     the same onedir bundle. The .deb is the only artifact that can set the
+#     serial-port permission (a udev rule with uaccess, so no dialout group and
+#     no re-login), install the DFU rule and register a desktop entry. The host
+#     is pinned because the bundle's glibc floor is the build host's.
+#   · ubuntu-22.04-arm  — aarch64: **one self-contained executable**, no .deb
+#     and no tar.gz, built natively on an arm64 runner. PyQt5 has no Linux
+#     aarch64 wheels on PyPI, so build.sh takes it from the distro
+#     (`python3-pyqt5`); the runner gets those packages below. Arm64 hosted
+#     runners are available to public repositories only.
+#   · windows-latest    — x86_64: the onedir zip (the same layout
+#     `build-windows.ps1` produces locally).
+#
+# Keep the two Linux hosts on the same Ubuntu release: the glibc floor that
+# build-deb.sh reads from the bundle must match what the README promises.
 #
 # Versions come from the tag, never from a manifest: the build scripts read
 # `LITEARM_TOOL_VERSION` / `-Version`, and the manifest version stays a
@@ -51,9 +59,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os:
-          - ubuntu-22.04
-          - windows-latest
+        include:
+          - os: ubuntu-22.04
+            arch: x86_64
+            deb_arch: amd64
+            onefile: "0"
+            py: python3
+          - os: ubuntu-22.04-arm
+            arch: aarch64
+            # Delivery is a single executable: no .deb, no tar.gz.
+            deb_arch: ""
+            onefile: "1"
+            # Must be the distro interpreter, not setup-python's: apt's
+            # python3-pyqt5 is built for Python 3.10 on jammy.
+            py: /usr/bin/python3
+          - os: windows-latest
+            arch: x86_64
+            deb_arch: ""
+            onefile: "0"
+            py: python3
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     permissions:
@@ -89,6 +113,15 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libegl1 libgl1 libxkbcommon-x11-0 libdbus-1-3
 
+      # aarch64 has no PyQt5 wheels on PyPI: build.sh takes PyQt5 from the distro
+      # and creates a --system-site-packages venv. python3-pyqt5.qtsvg keeps the
+      # SVG exporter that the x86_64 (PyPI PyQt5) bundle also has.
+      - name: Install distro PyQt5 (Linux arm64)
+        if: runner.os == 'Linux' && matrix.arch == 'aarch64'
+        run: |
+          sudo apt-get install -y --no-install-recommends \
+            python3-venv python3-pyqt5 python3-pyqt5.qtsvg
+
       - name: Resolve the tool version
         shell: bash
         run: echo "TOOL_VERSION=${VERSION#v}" >> "$GITHUB_ENV"
@@ -99,36 +132,42 @@ jobs:
         shell: bash
         env:
           PYLITEARM_STM32: ${{ github.workspace }}/litearm-python
+          PYTHON: ${{ matrix.py }}
+          ONEFILE: ${{ matrix.onefile }}
         run: LITEARM_TOOL_VERSION="$TOOL_VERSION" ./packaging/build.sh
 
       - name: Build the Debian package
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.onefile != '1'
         working-directory: litearm-tool-stm32
         shell: bash
         run: |
           ./packaging/build-deb.sh \
-            --bundle "packaging/out/litearm-tool-stm32-${TOOL_VERSION}-linux-x86_64" \
+            --bundle "packaging/out/litearm-tool-stm32-${TOOL_VERSION}-linux-${{ matrix.arch }}" \
             --version "$TOOL_VERSION" \
+            --arch "${{ matrix.deb_arch }}" \
             --outdir upload
 
+      # `timeout` returning 124 is the success case: the GUI was still running
+      # when the deadline hit. onefile pays an extraction on every start, so it
+      # gets a longer deadline than the onedir bundle.
       - name: Smoke-test the Linux bundle
         if: runner.os == 'Linux'
         working-directory: litearm-tool-stm32
         shell: bash
         run: |
-          QT_QPA_PLATFORM=offscreen timeout 10 \
-            "packaging/out/litearm-tool-stm32-${TOOL_VERSION}-linux-x86_64/litearm-tool" \
-            || [ $? -eq 124 ]
+          ART="packaging/out/litearm-tool-stm32-${TOOL_VERSION}-linux-${{ matrix.arch }}"
+          if [ -f "$ART" ]; then BIN="$ART"; else BIN="$ART/litearm-tool"; fi
+          QT_QPA_PLATFORM=offscreen timeout 60 "$BIN" || [ $? -eq 124 ]
 
       # Installing the .deb on the build host catches a broken wrapper, a bad
       # control file or an unresolvable dependency before the artifact is
       # attached. The postinst's udev/desktop calls are best-effort.
       - name: Install and smoke-test the Debian package
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.onefile != '1'
         working-directory: litearm-tool-stm32
         shell: bash
         run: |
-          sudo apt-get install -y "./upload/litearm-tool-stm32_${TOOL_VERSION}_amd64.deb"
+          sudo apt-get install -y "./upload/litearm-tool-stm32_${TOOL_VERSION}_${{ matrix.deb_arch }}.deb"
           QT_QPA_PLATFORM=offscreen timeout 10 litearm-tool || [ $? -eq 124 ]
 
       - name: Stage the Linux artifacts
@@ -137,7 +176,12 @@ jobs:
         shell: bash
         run: |
           mkdir -p upload
-          cp "packaging/out/litearm-tool-stm32-${TOOL_VERSION}-linux-x86_64.tar.gz" upload/
+          ART="packaging/out/litearm-tool-stm32-${TOOL_VERSION}-linux-${{ matrix.arch }}"
+          if [ -f "$ART" ]; then
+            cp "$ART" upload/
+          else
+            cp "$ART.tar.gz" upload/
+          fi
 
       - name: Build the Windows bundle
         if: runner.os == 'Windows'
@@ -160,9 +204,9 @@ jobs:
           Copy-Item "packaging\out\litearm-tool-stm32-$env:TOOL_VERSION-windows-x86_64.zip" `
             -Destination upload
 
-      # Sidecar files, not one aggregate SHA256SUMS: the two runners cannot see
+      # Sidecar files, not one aggregate SHA256SUMS: the runners cannot see
       # each other's uploads, and an aggregate file would be overwritten by the
-      # second one. See packaging/checksums.py.
+      # next one. See packaging/checksums.py.
       - name: Checksums
         working-directory: litearm-tool-stm32
         run: python packaging/checksums.py upload

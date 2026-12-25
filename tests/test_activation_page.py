@@ -439,3 +439,86 @@ def test_input_limits_match_the_website_form():
     page.edit_purpose.setPlainText("x" * 600)
     assert len(page.edit_purpose.toPlainText()) == 500
     page.close()
+
+
+# --------------------------------------------------------------------------- 擦除授权
+def _activated_page():
+    page, arm = _page(FakeArm(activated=True))
+    page.refresh()
+    return page, arm
+
+
+class _StubEraseController:
+    installed = []
+
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
+        self.started = 0
+        _StubEraseController.installed.append(self)
+
+    def start_license_erase(self):
+        self.started += 1
+        return True
+
+
+def test_erase_button_only_appears_for_activated_device():
+    page, _ = _activated_page()
+    assert not page.btn_erase.isHidden()
+    page.close()
+
+    page, _ = _page(FakeArm(activated=False))
+    page.refresh()
+    assert page.btn_erase.isHidden()
+    page.close()
+
+
+def test_erase_button_disabled_while_enabled():
+    from types import SimpleNamespace
+    page, _ = _activated_page()
+    page.update_from(SimpleNamespace(enabled=True))
+    assert not page.btn_erase.isEnabled()
+    assert "失能" in page.btn_erase.toolTip()
+    page.close()
+
+
+def test_erase_requires_the_exact_confirmation_word(monkeypatch):
+    from PyQt5.QtWidgets import QMessageBox
+    from litetool.gui.pages import activation_page as mod
+
+    page, _ = _activated_page()
+    page.set_worker(object())
+    _StubEraseController.installed.clear()
+    monkeypatch.setattr(mod.QMessageBox, "warning",
+                        lambda *a, **k: QMessageBox.Ok)
+    monkeypatch.setattr(mod.QInputDialog, "getText",
+                        lambda *a, **k: ("nope", True))
+    monkeypatch.setattr(mod.dfu_controller, "UpgradeController",
+                        _StubEraseController)
+
+    page._on_erase()
+
+    assert _StubEraseController.installed == []
+    assert "不匹配" in page.erase_lbl.text()
+    page.close()
+
+
+def test_erase_starts_controller_after_two_confirmations(monkeypatch):
+    from PyQt5.QtWidgets import QMessageBox
+    from litetool import i18n
+    from litetool.gui.pages import activation_page as mod
+
+    page, _ = _activated_page()
+    page.set_worker(object())
+    _StubEraseController.installed.clear()
+    monkeypatch.setattr(mod.QMessageBox, "warning",
+                        lambda *a, **k: QMessageBox.Ok)
+    monkeypatch.setattr(mod.QInputDialog, "getText",
+                        lambda *a, **k: (i18n.tr("擦除"), True))
+    monkeypatch.setattr(mod.dfu_controller, "UpgradeController",
+                        _StubEraseController)
+
+    page._on_erase()
+
+    assert len(_StubEraseController.installed) == 1
+    assert _StubEraseController.installed[0].started == 1
+    page.close()

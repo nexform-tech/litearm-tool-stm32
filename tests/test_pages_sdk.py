@@ -184,6 +184,11 @@ def test_global_speed_is_the_movej_speed(win, monkeypatch):
     assert pump(app, lambda: calls_of(arm, "movej"))
     assert calls_of(arm, "movej")[0][1] == ([0.0] * 7, pytest.approx(0.5))
 
+    # The cart page disables "ready" while the worker is busy. The call appears
+    # in the fake arm inside the worker thread, before the completion callback
+    # clears `busy`; on a slow host (arm64 board) a click in that window is a
+    # no-op and the test fails for a reason unrelated to what it asserts.
+    assert pump(app, lambda: w.pages["cart"].btn_ready.isEnabled())
     arm.calls.clear()
     w.pages["cart"].btn_ready.click()
     assert pump(app, lambda: calls_of(arm, "movej"))

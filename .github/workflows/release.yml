@@ -67,12 +67,16 @@ jobs:
           path: litearm-tool-stm32
 
       # The SDK is not on PyPI and is not a submodule here. Pin the same public
-      # commit the CI uses; both must move together.
+      # release the CI uses; both must move together.
+      # RELEASE PREREQUISITE: requires litearm-python >=2.6.0 / the v2.6.0 tag
+      # (providing `usb_interface_number`) to be published first. Both bundle
+      # builds also install requirements-gripper.txt, which requires
+      # litegrip-python[serial]>=1.4.0 on PyPI; publish that release first too.
       - name: Checkout SDK
         uses: actions/checkout@v4
         with:
           repository: nexform-tech/litearm-python
-          ref: 0e43a2ffa5de1bdf34bf94360cc8df0b729da157
+          ref: v2.6.0
           path: litearm-python
 
       - name: Setup Python

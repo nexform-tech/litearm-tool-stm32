@@ -26,7 +26,7 @@ joint zeroing (#20) and hardware acceptance on a real arm, gripper, DFU board an
 | Cartesian absolute | `movep` | `get_tcp` / `ik` / `move_p`; ready pose through the same joint-space `movej` gate | Delivered |
 | Cartesian jog / straight line / stop | Base/tool jog, `movel`, controlled stop, takeover | Jog + `movel` + controlled stop + explicit `movej` takeover | Delivered, PR #25 |
 | Zero-G hand guiding | Yes | Yes, SDK keep-alive, exit-to-hold | Delivered |
-| LiteGrip gripper | Page, telemetry, calibration, settings (Linux only) | Page + owner thread, telemetry, calibration, zero-torque stop; gripper CDC serial (all platforms, preferred default) or Linux CAN channel enumeration; bundled in Windows build | Delivered, PR #28/#34; gripper serial + Windows bundle in the 2026-12 dual-entry change (firmware ≥ 1.17.0; hardware acceptance pending) |
+| LiteGrip gripper | Page, telemetry, calibration, settings (Linux only) | Page + owner thread, telemetry, calibration, zero-torque stop; gripper CDC serial (all platforms, preferred default) or Linux CAN channel enumeration; bundled in Linux and Windows builds | Delivered, PR #28/#34; gripper serial + Windows bundle in the 2026-12 dual-entry change (firmware ≥ 1.17.0; hardware acceptance pending) |
 | Activation | Page + service client | Same contract, stdlib client | Delivered, PR #18 |
 | USB DFU firmware upgrade | Page + DfuSe engine | DfuSe engine copied verbatim, tool adapter | Delivered, PR #19 (real-board acceptance pending) |
 | Parameters / feed-forward | Per-joint gains and limits | Full catalog, 0x26/0x27/0x28, ff_mask, import/export, flash | Delivered, deeper than studio |

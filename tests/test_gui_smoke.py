@@ -237,12 +237,26 @@ def test_upgrade_candidates_prefer_the_hint_then_our_arm_cdc(monkeypatch):
     rows = [{"device": "/dev/ttyACM0", "_ours": False, "_role": ""},
             {"device": "/dev/ttyACM1", "_ours": True, "_role": "arm"},
             {"device": "/dev/ttyACM2", "_ours": True, "_role": "gripper"},
-            {"device": "/dev/ttyACM3", "_ours": True, "_role": "arm"}]
+            {"device": "/dev/ttyACM3", "_ours": True, "_role": "arm"},
+            {"device": "/dev/ttyACM4", "_ours": True, "_role": "unknown"}]
     monkeypatch.setattr("litetool.gui.main_window.ports_mod.find_ports",
                         lambda: rows)
     assert w._upgrade_candidates("/dev/ttyACM9") == [
         "/dev/ttyACM9", "/dev/ttyACM1", "/dev/ttyACM3"]
     assert w._upgrade_candidates(None) == ["/dev/ttyACM1", "/dev/ttyACM3"]
+    w.close()
+
+
+def test_upgrade_candidates_fall_back_to_a_lone_unknown_board_port(monkeypatch):
+    """唯一板载口且接口号未知时，升级后重连同样沿用单口兼容回退。"""
+    w = _win()
+    rows = [{"device": "/dev/ttyACM0", "_ours": False, "_role": ""},
+            {"device": "/dev/ttyACM2", "_ours": True, "_role": "unknown"}]
+    monkeypatch.setattr("litetool.gui.main_window.ports_mod.find_ports",
+                        lambda: rows)
+    assert w._upgrade_candidates(None) == ["/dev/ttyACM2"]
+    assert w._upgrade_candidates("/dev/ttyACM9") == [
+        "/dev/ttyACM9", "/dev/ttyACM2"]
     w.close()
 
 

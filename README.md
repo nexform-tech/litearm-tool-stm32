@@ -91,7 +91,7 @@ desktop with an English terminal still starts in Chinese. `config.yaml`'s
 
 ## Coverage: SDK public surface → UI entry
 
-Every public method of `litearm-python` v2.4.0+ has an entry point (`tests/test_sdk_hook.py`
+Every public method of `litearm-python` v2.6.0+ has an entry point (`tests/test_sdk_hook.py`
 watches whether the SDK side of this table still exists; `tests/test_pages_sdk.py` watches
 whether the UI is actually wired to it).
 
@@ -307,6 +307,12 @@ the readings; the freshness row says unsupported when `fresh` / `data_age_s` are
 is disabled without `refresh_status()`, Enable is disabled when no keep-alive frame can be sent,
 and one warning in the log names the missing calls.
 
+**Linux build.** Run `./packaging/build.sh` from the repository root. It creates a clean venv,
+installs `litearm-python` from the sibling checkout (or `PYLITEARM_STM32`), the runtime
+dependencies, `requirements-gripper.txt` and PyInstaller, runs the offline suite, then produces
+`packaging/out/litearm-tool-stm32-<version>-linux-x86_64/` and a `.tar.gz`. Like the Windows
+build, the Linux and `.deb` bundles carry `litegrip-python[serial]` and `pyserial`.
+
 **Windows build.** Run `powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build-windows.ps1`
 from the repository root. It creates a clean venv, installs `litearm-python` from the sibling
 checkout (or `-SdkSrc`), runs the offline suite, then produces
@@ -348,6 +354,13 @@ firmware ≥ 1.17.0. Other host packages that select the board by VID:PID — `l
 `pylitearm_stm32` (used by the firmware-repo `tools/`) — must ship a matching release, be given an
 explicit port, or stay on firmware < 1.17.0; otherwise they can auto-select the gripper CDC port
 as the arm. Release notes for this tool must list these minimum versions.
+
+**Release prerequisites (external, in order).** Before this repository's CI/release pins and bundle
+builds can run: (1) publish `litearm-python` 2.6.0 (tag `v2.6.0`, providing
+`usb_interface_number`; the SDK manifest must be bumped to 2.6.0 by its semantic-release job);
+(2) publish `litegrip-python` 1.4.0 (slcan serial transport; PyPI currently ends at 1.3.1).
+`requirements-gripper.txt` stays pinned at `>=1.4.0`; the Linux and Windows build scripts install
+it and fail with a clear message if 1.4.0 is unavailable.
 
 ## Code organization
 
@@ -418,7 +431,7 @@ pages no longer create their own threads; everything is `submit`ted to the owner
 ## Tests
 
 ```bash
-python3 -m pytest          # 689 passed (all offline, no hardware required)
+python3 -m pytest          # 780 passed, 13 skipped (all offline, no hardware required)
 ```
 
 | File | What it guards |

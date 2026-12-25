@@ -62,3 +62,17 @@ def test_deb_contains_the_launcher_desktop_entry_and_udev_rule(tmp_path):
     info = _run("dpkg-deb", "--info", str(deb)).stdout
     assert "Package: litearm-tool-stm32" in info
     assert "Version: 1.2.3" in info
+
+
+def test_linux_build_installs_the_gripper_requirements():
+    """Linux 包与 Windows 包一样自带 litegrip-python[serial] / pyserial。"""
+    script = (ROOT / "packaging" / "build.sh").read_text(encoding="utf-8")
+    assert "requirements-gripper.txt" in script
+    assert "litegrip" in script
+
+
+def test_spec_gates_windows_serial_backend_and_keeps_posix():
+    spec = (ROOT / "packaging" / "litearm-tool.spec").read_text(encoding="utf-8")
+    assert 'sys.platform == "win32"' in spec
+    assert "serial.tools.list_ports_windows" in spec
+    assert "serial.tools.list_ports_posix" in spec

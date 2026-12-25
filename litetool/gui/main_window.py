@@ -687,15 +687,16 @@ class MainWindow(QMainWindow):
         """升级后重连候选：上次的端口 → 板载臂口（interface 1）。
 
         端口名重枚举后会变，所以必须发现；同 VID:PID 的夹爪口（interface 3）
-        绝不进入机械臂候选。
+        绝不进入机械臂候选。唯一板载口且接口号未知时沿用 `arm_candidate_devices`
+        的单口兼容回退。
         """
         out: list = []
         if hint:
             out.append(hint)
         try:
-            for row in ports_mod.find_ports():
-                if row.get("_role") == "arm" and row["device"] not in out:
-                    out.append(row["device"])
+            for dev in ports_mod.arm_candidate_devices():
+                if dev not in out:
+                    out.append(dev)
         except Exception:  # noqa: BLE001 - 枚举失败不该让重连直接放弃
             pass
         return out

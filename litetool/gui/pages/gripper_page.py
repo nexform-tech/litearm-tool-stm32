@@ -16,8 +16,8 @@ from PyQt5.QtWidgets import (QComboBox, QFileDialog, QLabel, QLineEdit,
                              QVBoxLayout, QWidget)
 
 from litetool import i18n
-from litetool.gripper import (GripperWorker, list_channels,
-                              list_serial_channels)
+from litetool.gripper import (GripperWorker, connect_error_message,
+                              list_channels, list_serial_channels)
 from litetool.gui.i18n_ui import (TrButton, TrLabel, tr_items, tr_placeholder,
                                   tr_tooltip)
 from litetool.gui.pages.common import group, hint, note, row, spin
@@ -208,27 +208,43 @@ class GripperPage(QWidget):
             self._log_fn(str(msg))
 
     # ---------------- 连接 ----------------
-    def _current_channel(self) -> str:
-        """解析下拉当前值：选中项用 userData，手输文本用 currentText。
-
-        可编辑 QComboBox 在用户直接敲字时仍保留旧的 currentIndex/currentData，
-        所以只有文本与当前项标签一致时才信任 userData。
-        """
-        text = self.channel.currentText().strip()
+    def _item_data_for_label(self, text: str):
+        """标签恰好等于某个下拉条目的显示文本时，返回该项的 userData。"""
         idx = self.channel.currentIndex()
-        if idx >= 0 and self.channel.currentText() == self.channel.itemText(idx):
+        if (idx >= 0 and self.channel.currentText() == self.channel.itemText(idx)
+                and self.channel.itemText(idx).strip() == text):
             data = self.channel.itemData(idx)
             if data is not None and str(data).strip():
                 return str(data).strip()
+        for i in range(self.channel.count()):
+            if self.channel.itemText(i).strip() != text:
+                continue
+            data = self.channel.itemData(i)
+            if data is not None and str(data).strip():
+                return str(data).strip()
+        return None
+
+    def _current_channel(self) -> str:
+        """解析下拉当前值：选中项/精确标签用 userData，手输文本用 currentText。
+
+        可编辑 QComboBox 在用户直接敲字时仍保留旧的 currentIndex/currentData，
+        所以只有文本与当前项标签一致时才信任 userData；手输文本恰好等于
+        **另一个**条目的显示标签时也解析成该条目的 userData，而不是把标签当
+        通道名。
+        """
+        text = self.channel.currentText().strip()
+        if not text:
+            return ""
+        data = self._item_data_for_label(text)
+        if data is not None:
+            return data
         return text
 
     def _is_manual_channel(self) -> bool:
-        idx = self.channel.currentIndex()
-        if idx < 0:
-            return bool(self.channel.currentText().strip())
-        if self.channel.currentText() != self.channel.itemText(idx):
-            return True
-        return self.channel.itemData(idx) is None
+        text = self.channel.currentText().strip()
+        if not text:
+            return False
+        return self._item_data_for_label(text) is None
 
     def _find_channel_item(self, channel: str) -> int:
         for i in range(self.channel.count()):
@@ -307,9 +323,12 @@ class GripperPage(QWidget):
                 calibration_path=self.calib_path.text().strip() or None,
             )
         except Exception as e:  # noqa: BLE001 - 用户要看到原因
-            self._log(i18n.tr("[ERR] 夹爪连接失败: {err}", err=e))
-            QMessageBox.critical(self, i18n.tr("夹爪连接失败"),
-                                 i18n.safe_detail(e) or i18n.tr("未知错误"))
+            # 日志保留原始详情（含 SDK 的 BEL/超时说明），弹窗显示当前语言的
+            # 可执行提示 —— 英文界面不能把中文原文丢掉只剩 "Unknown error"。
+            self._log(i18n.tr("[ERR] 夹爪连接失败: {err}", err=str(e)))
+            QMessageBox.critical(
+                self, i18n.tr("夹爪连接失败"),
+                connect_error_message(e) or i18n.tr("未知错误"))
         self._refresh()
 
     # ---------------- 动作 ----------------

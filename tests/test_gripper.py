@@ -784,3 +784,94 @@ def test_refreshing_channels_preserves_a_valid_selection(monkeypatch, app):
         assert page.channel.currentText() == "CAN 接口（can1）"
     finally:
         page.shutdown()
+
+
+def test_typed_exact_item_label_resolves_to_that_items_userdata(monkeypatch, app):
+    """手输文本恰好等于另一条目的显示标签时，解析成该条目的通道名。"""
+    monkeypatch.setattr("litetool.gui.pages.gripper_page.list_channels",
+                        lambda: ["can0", "can1"])
+    monkeypatch.setattr("litetool.gui.pages.gripper_page.list_serial_channels",
+                        lambda: [])
+    worker = FakeWorker()
+    page = _page(worker)
+    try:
+        # QComboBox 可编辑时 currentIndex 仍停在 can0，但用户把文本改成了 can1 的标签。
+        page.channel.setCurrentText("CAN 接口（can1）")
+        assert page.channel.currentIndex() == 0
+        assert page._current_channel() == "can1"
+        assert page._is_manual_channel() is False
+        page._toggle_connect()
+        assert worker.calls[0][1]["channel"] == "can1"
+    finally:
+        page.shutdown()
+
+
+class _ConnectFailWorker(FakeWorker):
+    def __init__(self, exc):
+        super().__init__()
+        self._exc = exc
+
+    def open(self, **kw):
+        self.calls.append(("open", kw))
+        raise self._exc
+
+
+_MSG_BEL = ("slcan 开启总线被固件拒绝（BEL）：CAN 接口(can0) 可能正被占用，"
+            "先执行 `ip link set can0 down` 再重试。")
+_MSG_TIMEOUT = ("slcan 握手超时：COM5 对 b'O\\r' 在 2.0 s 内没有回包。"
+                "确认选的是夹爪串口（USB interface 3 / MI_03），"
+                "不是机械臂串口（interface 1 / MI_01）。")
+
+
+@pytest.mark.parametrize("raw, expected", [
+    (_MSG_BEL, ("CAN interface is in use", "ip link set can0 down")),
+    (_MSG_TIMEOUT, ("gripper port", "USB interface 3", "MI_03", "MI_01")),
+])
+def test_english_ui_translates_known_slcan_connect_errors_and_logs_raw(
+        monkeypatch, app, raw, expected):
+    from litetool import i18n
+    from PyQt5.QtWidgets import QMessageBox
+
+    monkeypatch.setattr("litetool.gui.pages.gripper_page.list_channels",
+                        lambda: ["can0"])
+    monkeypatch.setattr("litetool.gui.pages.gripper_page.list_serial_channels",
+                        lambda: ["COM5"])
+    captured = []
+    monkeypatch.setattr(QMessageBox, "critical",
+                        lambda *a, **k: captured.append(a))
+    page = _page(_ConnectFailWorker(RuntimeError(raw)))
+    try:
+        try:
+            i18n.set_language("en")
+            page._toggle_connect()
+            assert captured, "连接失败必须弹出说明"
+            message = captured[-1][2]
+            assert not i18n.has_chinese(message), message
+            for needle in expected:
+                assert needle in message, message
+            # 原始 BEL/超时详情仍完整留在日志里，便于现场排查。
+            log = page.log_view.toPlainText()
+            assert raw in log, log
+        finally:
+            i18n.set_language("zh")
+    finally:
+        page.shutdown()
+
+
+def test_chinese_ui_also_shows_actionable_slcan_guidance(app, monkeypatch):
+    from PyQt5.QtWidgets import QMessageBox
+
+    monkeypatch.setattr("litetool.gui.pages.gripper_page.list_channels",
+                        lambda: ["can0"])
+    monkeypatch.setattr("litetool.gui.pages.gripper_page.list_serial_channels",
+                        lambda: ["COM5"])
+    captured = []
+    monkeypatch.setattr(QMessageBox, "critical",
+                        lambda *a, **k: captured.append(a))
+    page = _page(_ConnectFailWorker(RuntimeError(_MSG_BEL)))
+    try:
+        page._toggle_connect()
+        assert "正被占用" in captured[-1][2]
+        assert "ip link set can0 down" in captured[-1][2]
+    finally:
+        page.shutdown()

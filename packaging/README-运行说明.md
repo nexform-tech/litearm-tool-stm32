@@ -67,10 +67,10 @@ sudo usermod -aG dialout $USER
 
 ## 四、夹爪（可选；新固件 ≥ 1.17.0 走夹爪串口，Linux 旧固件可回退 can0）
 
-Windows 包已包含 `requirements-gripper.txt`（`litegrip-python[serial]` 与 `pyserial`），
-解压即用；Linux 包若打包时装了 `requirements-gripper.txt` 就自带夹爪支持，否则「夹爪」页
-会显示"未安装 litegrip-python"并禁用连接（源码运行时同样用
-`pip install -r requirements.txt -r requirements-gripper.txt` 安装）。
+Windows 包与 Linux 包（含 `.deb`）均已包含 `requirements-gripper.txt`
+（`litegrip-python[serial]` 与 `pyserial`），解压即用。源码运行时用
+`pip install -r requirements.txt -r requirements-gripper.txt` 安装；未安装 `litegrip-python`
+时「夹爪」页会显示"未安装 litegrip-python"并禁用连接。
 
 **新固件（≥ 1.17.0）**：夹爪走独立的 CDC 串口（USB interface 3，Windows 为 `MI_03` 的 COM 口，
 Linux 为第二个 `ttyACM`，免驱）。打开「夹爪」页，通道默认就是「夹爪串口（设备名）」→ 连接 → 使能。

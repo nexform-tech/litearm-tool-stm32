@@ -238,6 +238,28 @@ def test_candidate_ports_without_arm_port_only_keeps_last_port(monkeypatch):
     assert w._candidate_ports() == ["/dev/ttyACM0"]
 
 
+def test_candidate_ports_fall_back_to_a_lone_unknown_board_port(monkeypatch):
+    """唯一个板载口且接口号未知（旧驱动/受限平台）沿用 SDK 单口兼容回退。"""
+    w = SdkWorker(arm_factory=lambda port: FakeArm())
+    w._port = "/dev/ttyACM1"
+    monkeypatch.setattr("litetool.ports.find_ports", lambda: [
+        {"device": "/dev/ttyACM0", "_rank": 1, "_role": ""},
+        {"device": "/dev/ttyACM2", "_rank": 0, "_role": "unknown"},
+        {"device": "/dev/ttyS0", "_rank": 2, "_role": ""},
+    ])
+    assert w._candidate_ports() == ["/dev/ttyACM1", "/dev/ttyACM2"]
+
+
+def test_candidate_ports_do_not_use_unknown_when_gripper_is_also_present(monkeypatch):
+    w = SdkWorker(arm_factory=lambda port: FakeArm())
+    w._port = "/dev/ttyACM0"
+    monkeypatch.setattr("litetool.ports.find_ports", lambda: [
+        {"device": "/dev/ttyACM2", "_rank": 0, "_role": "gripper"},
+        {"device": "/dev/ttyACM3", "_rank": 0, "_role": "unknown"},
+    ])
+    assert w._candidate_ports() == ["/dev/ttyACM0"]
+
+
 def test_reconnect_never_dials_gripper_port(monkeypatch):
     first = FakeArm()
     calls = []

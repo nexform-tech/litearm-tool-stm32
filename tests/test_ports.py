@@ -149,3 +149,43 @@ def test_missing_device_name_is_skipped(monkeypatch):
     from serial.tools import list_ports
     monkeypatch.setattr(list_ports, "comports", lambda: [_Port(""), _Port("/dev/x")])
     assert [r["device"] for r in P.find_ports()] == ["/dev/x"]
+
+
+def test_unknown_interface_port_precedes_gripper(monkeypatch):
+    """板载排序：臂口 → 接口未知（单口回退候选）→ 夹爪口。"""
+    from serial.tools import list_ports
+    rows = [
+        _Port("/dev/ttyACM0", P.USB_VID, P.USB_PID, "STM32 Virtual ComPort"),
+        _Port("/dev/ttyACM1", P.USB_VID, P.USB_PID, "STM32 Virtual ComPort"),
+        _Port("/dev/ttyACM2", P.USB_VID, P.USB_PID, "STM32 Virtual ComPort"),
+    ]
+    ifaces = {"/dev/ttyACM0": 3, "/dev/ttyACM1": None, "/dev/ttyACM2": 1}
+    monkeypatch.setattr(list_ports, "comports", lambda: rows)
+    monkeypatch.setattr(P, "usb_interface_number", lambda p: ifaces[p.device])
+    f = P.find_ports()
+    assert [r["device"] for r in f] == [
+        "/dev/ttyACM2", "/dev/ttyACM1", "/dev/ttyACM0"]
+    assert [r["_role"] for r in f] == ["arm", "unknown", "gripper"]
+
+
+def test_arm_candidates_accept_a_lone_unknown_board_port():
+    rows = [
+        {"device": "/dev/ttyACM0", "_rank": 0, "_role": "unknown"},
+        {"device": "/dev/ttyUSB0", "_rank": 1, "_role": ""},
+        {"device": "/dev/ttyS0", "_rank": 2, "_role": ""},
+    ]
+    assert P.arm_candidate_devices(rows) == ["/dev/ttyACM0"]
+
+
+def test_arm_candidates_never_mix_unknown_with_other_board_ports():
+    rows = [
+        {"device": "/dev/ttyACM1", "_rank": 0, "_role": "arm"},
+        {"device": "/dev/ttyACM2", "_rank": 0, "_role": "gripper"},
+        {"device": "/dev/ttyACM3", "_rank": 0, "_role": "unknown"},
+    ]
+    assert P.arm_candidate_devices(rows) == ["/dev/ttyACM1"]
+    # 只有夹爪口还不够：未知口不算唯一板载口。
+    assert P.arm_candidate_devices([
+        {"device": "/dev/ttyACM2", "_rank": 0, "_role": "gripper"},
+        {"device": "/dev/ttyACM3", "_rank": 0, "_role": "unknown"},
+    ]) == []

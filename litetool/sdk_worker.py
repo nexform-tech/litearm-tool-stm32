@@ -524,24 +524,20 @@ class SdkWorker:
                 silent_since = None
 
     def _candidate_ports(self) -> list:
-        """重连候选：**上次成功的口优先**，然后只取 `ports.find_ports()` 里的臂口。
+        """重连候选：**上次成功的口优先**，然后 `ports.arm_candidate_devices()`。
 
-        只认 `_role == "arm"`（board CDC interface 1）：夹爪口（interface 3）、
-        接口号未知的板载口、其它 USB 串口以及系统占位节点都不试，否则断线重连
-        可能拨到夹爪口，或对着幽灵 COM 口白等一个写超时。
+        只认臂口（board CDC interface 1；唯一板载口且接口号未知时沿用 SDK 的
+        单口兼容回退）：夹爪口（interface 3）、其它 USB 串口以及系统占位节点
+        都不试，否则断线重连可能拨到夹爪口，或对着幽灵 COM 口白等一个写超时。
         """
         out = []
         if self._port:
             out.append(self._port)
         try:
             from litetool import ports as ports_mod
-            for row in ports_mod.find_ports():
-                dev = row.get("device")
-                if not dev or dev in out:
-                    continue
-                if row.get("_role") != "arm":  # 只拨机械臂口（interface 1）
-                    continue
-                out.append(dev)
+            for dev in ports_mod.arm_candidate_devices():
+                if dev not in out:
+                    out.append(dev)
         except Exception as e:  # noqa: BLE001 - 枚举失败仍可试上次的口
             self._log(i18n.tr("[WARN] 重连时串口枚举失败: {err}", err=e))
         return out

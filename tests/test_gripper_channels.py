@@ -78,3 +78,37 @@ def test_serial_channels_probe_failure_is_empty(monkeypatch):
         raise RuntimeError("enumeration failed")
     monkeypatch.setattr(list_ports, "comports", boom)
     assert list_serial_channels() == []
+
+
+def test_serial_channels_are_naturally_sorted(monkeypatch):
+    from serial.tools import list_ports
+    rows = [
+        _Port("/dev/ttyACM10", G.USB_VID, G.USB_PID, "1-1:1.3"),
+        _Port("/dev/ttyACM2", G.USB_VID, G.USB_PID, "1-1:1.3"),
+        _Port("COM10", G.USB_VID, G.USB_PID, "1-1:1.3"),
+        _Port("COM2", G.USB_VID, G.USB_PID, "1-1:1.3"),
+    ]
+    monkeypatch.setattr(list_ports, "comports", lambda: rows)
+    monkeypatch.setattr(G, "usb_interface_number", lambda p: 3)
+    out = list_serial_channels()
+    # 数字段按数值排，不是按字符串（COM10 不能排在 COM2 前面）。
+    assert out.index("COM2") < out.index("COM10")
+    assert out.index("/dev/ttyACM2") < out.index("/dev/ttyACM10")
+
+
+def test_serial_channels_skips_one_failing_probe_and_keeps_others(monkeypatch):
+    from serial.tools import list_ports
+    rows = [
+        _Port("/dev/ttyACM2", G.USB_VID, G.USB_PID, "1-1:1.3"),
+        _Port("/dev/ttyACM4", G.USB_VID, G.USB_PID, "1-2:1.3"),
+        _Port("/dev/ttyACM3", G.USB_VID, G.USB_PID, "1-3:1.3"),
+    ]
+
+    def probe(p):
+        if p.device == "/dev/ttyACM4":
+            raise RuntimeError("sysfs unreadable")
+        return 3
+
+    monkeypatch.setattr(list_ports, "comports", lambda: rows)
+    monkeypatch.setattr(G, "usb_interface_number", probe)
+    assert list_serial_channels() == ["/dev/ttyACM2", "/dev/ttyACM3"]

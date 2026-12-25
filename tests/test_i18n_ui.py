@@ -214,3 +214,59 @@ def test_english_confirmation_dialogs_are_clean(tmp_path, monkeypatch):
             assert not _CJK.search(text), text
     finally:
         w.close()
+
+
+def test_english_gripper_channel_labels_hint_and_tooltips(tmp_path, monkeypatch):
+    monkeypatch.setattr("litetool.gui.pages.gripper_page.list_channels",
+                        lambda: ["can0"])
+    monkeypatch.setattr("litetool.gui.pages.gripper_page.list_serial_channels",
+                        lambda: ["COM5"])
+    w = _win(tmp_path, "en")
+    try:
+        page = w.pages["gripper"]
+        page._refresh_channels()
+        items = [page.channel.itemText(i) for i in range(page.channel.count())]
+        assert items == ["Gripper serial (COM5)", "CAN interface (can0)"]
+        assert "Detected gripper" in page.channel.toolTip()
+        assert not _CJK.search(page.channel.toolTip())
+        assert "Re-scan" in page.btn_channels.toolTip()
+        assert not _CJK.search(page.btn_channels.toolTip())
+
+        monkeypatch.setattr("litetool.gui.pages.gripper_page.list_channels",
+                            lambda: [])
+        monkeypatch.setattr("litetool.gui.pages.gripper_page.list_serial_channels",
+                            lambda: [])
+        page._refresh_channels()
+        assert not page.channel_hint.isHidden()
+        assert "No gripper serial" in page.channel_hint.text()
+        assert not _CJK.search(page.channel_hint.text())
+        assert "No channel available" in page.channel.lineEdit().placeholderText()
+    finally:
+        w.close()
+
+
+def test_retranslate_preserves_gripper_selection_and_manual_entry(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr("litetool.gui.pages.gripper_page.list_channels",
+                        lambda: ["can0", "can1"])
+    monkeypatch.setattr("litetool.gui.pages.gripper_page.list_serial_channels",
+                        lambda: ["COM5"])
+    w = _win(tmp_path, "zh")
+    try:
+        page = w.pages["gripper"]
+        page._refresh_channels()
+        page.channel.setCurrentIndex(page.channel.findData("can0"))
+        w._on_language_changed("en")
+        assert page.channel.currentData() == "can0"
+        assert page.channel.currentText() == "CAN interface (can0)"
+        w._on_language_changed("zh")
+        assert page.channel.currentData() == "can0"
+        assert page.channel.currentText() == "CAN 接口（can0）"
+
+        page.channel.setCurrentText("vcan9")
+        w._on_language_changed("en")
+        assert page.channel.currentData() is None
+        assert page.channel.currentText() == "vcan9"
+        assert page._current_channel() == "vcan9"
+    finally:
+        w.close()

@@ -80,7 +80,7 @@ GUI 主线程 ──submit(fn)──▶ 任务队列 ──▶ SdkWorker 线程 
 
 ## 覆盖：SDK 公开面 → UI 入口
 
-`litearm-python` v2.4.0+ 的公开方法逐条对应（`tests/test_sdk_hook.py` 会盯住这张表的
+`litearm-python` v2.6.0+ 的公开方法逐条对应（`tests/test_sdk_hook.py` 会盯住这张表的
 SDK 侧是否还在；`tests/test_pages_sdk.py` 会盯住 UI 是否真的接到）。
 
 | SDK | UI 入口 |
@@ -256,6 +256,12 @@ sudo ip link set can0 up`）。夹爪串口与 `can0` 是同一路 FDCAN1 总线
 写明不支持；缺少 `refresh_status()` 时「刷新状态」禁用；发不出保活帧时「使能」禁用；日志里
 只提醒一次缺少哪些接口。
 
+**Linux 打包。** 在仓库根目录运行 `./packaging/build.sh`。脚本会建干净 venv，从同级
+`litearm-python`（或 `PYLITEARM_STM32`）装 SDK、运行期依赖、`requirements-gripper.txt` 与
+PyInstaller，跑离线测试，然后产出 `packaging/out/litearm-tool-stm32-<版本>-linux-x86_64/`
+与 `.tar.gz`。与 Windows 包一样，Linux 包和 `.deb` 都自带 `litegrip-python[serial]` 与
+`pyserial`。
+
 **Windows 打包。** 在仓库根目录运行
 `powershell -NoProfile -ExecutionPolicy Bypass -File packaging\build-windows.ps1`。脚本会建干净
 venv、从同级 `litearm-python`（或 `-SdkSrc`）装 SDK、跑离线测试，然后产出
@@ -293,6 +299,12 @@ interface 1 / 夹爪 interface 3）。本工具要求 `litearm-python >= 2.6.0`�
 `litearm-ros2`、`litearm-teleop-isomorphic` 内嵌 SDK、以及 `pylitearm_stm32`（固件仓 `tools/`
 使用）—— 必须同步发布匹配版本、显式指定端口，或留在固件 < 1.17.0；否则可能把夹爪 CDC 口
 当成机械臂口。本工具的发布说明必须列出这些最低版本。
+
+**发布前提（外部依赖，按顺序）。** 本仓库的 CI/release 固定版本与打包构建可以运行之前：
+(1) 先发布 `litearm-python` 2.6.0（tag `v2.6.0`，提供 `usb_interface_number`；SDK 清单版本
+由它的 semantic-release 任务提升到 2.6.0）；(2) 发布 `litegrip-python` 1.4.0（slcan 串口
+transport；PyPI 目前最新是 1.3.1）。`requirements-gripper.txt` 保持 `>=1.4.0` 不变；
+Linux 与 Windows 打包脚本都会安装它，1.4.0 不可用时会明确报错退出。
 
 ## 代码组织
 
@@ -362,7 +374,7 @@ tests/                  离线测试（无硬件可跑）
 ## 测试
 
 ```bash
-python3 -m pytest          # 689 passed（全部离线，无需硬件）
+python3 -m pytest          # 780 passed, 13 skipped（全部离线，无需硬件）
 ```
 
 | 文件 | 盯什么 |

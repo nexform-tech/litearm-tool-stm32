@@ -75,7 +75,7 @@ if ($LASTEXITCODE -ne 0) { throw "依赖安装失败" }
 # 夹爪：litegrip-python[serial]（slcan 串口 transport）+ pyserial 一起随包收进
 # PyInstaller 产物（见 packaging/litearm-tool.spec 的 collect_all("litegrip")）。
 & $Vpy -m pip install -q -r (Join-Path $Root "requirements-gripper.txt")
-if ($LASTEXITCODE -ne 0) { throw "夹爪依赖安装失败（requirements-gripper.txt）" }
+if ($LASTEXITCODE -ne 0) { throw "夹爪依赖安装失败（requirements-gripper.txt 需要 PyPI 上的 litegrip-python[serial]>=1.4.0；先发布 1.4.0 再打包）" }
 
 Say "3/6 在构建环境里跑全量测试（离线）"
 $oldQpa = $env:QT_QPA_PLATFORM

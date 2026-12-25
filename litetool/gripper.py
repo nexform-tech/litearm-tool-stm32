@@ -19,6 +19,7 @@ from __future__ import annotations
 from litetool import i18n
 
 import queue
+import re
 import threading
 import time
 from dataclasses import dataclass
@@ -28,7 +29,7 @@ from typing import Any, Callable, Optional
 from litearm.transport import usb_interface_number
 
 __all__ = ["GripperWorker", "GripperTaskResult", "GripperUnavailable",
-           "list_channels", "list_serial_channels"]
+           "list_channels", "list_serial_channels", "connect_error_message"]
 
 #: ``ARPHRD_CAN``, the ``type`` value ``/sys/class/net/<dev>/type`` reports for a
 #: SocketCAN interface. Enumerating through this rather than trying ``can0``,
@@ -81,12 +82,19 @@ def list_channels(sys_class_net: str = SYS_CLASS_NET) -> list:
     return out
 
 
+def _natural_key(name: str) -> list:
+    """COM2 < COM10 / ttyACM2 < ttyACM10 —— 数字段按数值比较。"""
+    return [int(part) if part.isdigit() else part.lower()
+            for part in re.split(r"(\d+)", str(name)) if part]
+
+
 def list_serial_channels() -> list[str]:
-    """板载夹爪 CDC 串口（interface 3）的设备名，按名称排序。
+    """板载夹爪 CDC 串口（interface 3）的设备名，按名称自然排序。
 
     只认 VID:PID ``1D50:606F`` 且 USB 接口号为 3 的端口：同 VID:PID 的
-    interface 1 是机械臂 CDC，绝不列成夹爪通道。pyserial 未安装或枚举
-    出错时返回空列表（页面回退到 Linux CAN 接口或手输）。
+    interface 1 是机械臂 CDC，绝不列成夹爪通道。单个端口的接口号探测抛异常
+    只跳过该口，不影响其它已收集的合法端口；pyserial 未安装或枚举整体出错
+    时返回空列表（页面回退到 Linux CAN 接口或手输）。
     """
     try:
         from serial.tools import list_ports
@@ -94,19 +102,45 @@ def list_serial_channels() -> list[str]:
         return []
     try:
         rows = list_ports.comports()
-        out = []
-        for p in rows:
+    except Exception:  # noqa: BLE001 - 枚举失败按没有串口处理
+        return []
+    out = []
+    for p in rows:
+        try:
             if (getattr(p, "vid", None) != USB_VID
                     or getattr(p, "pid", None) != USB_PID):
                 continue
             if usb_interface_number(p) != GRIPPER_USB_INTERFACE:
                 continue
-            dev = getattr(p, "device", None)
-            if dev:
-                out.append(dev)
-    except Exception:  # noqa: BLE001 - 枚举失败按没有串口处理
-        return []
-    return sorted(out)
+        except Exception:  # noqa: BLE001 - 单个口探测失败不丢弃其它口
+            continue
+        dev = getattr(p, "device", None)
+        if dev:
+            out.append(dev)
+    return sorted(out, key=_natural_key)
+
+
+def connect_error_message(err: BaseException) -> str:
+    """把 litegrip/slcan 常见的 ``ConnectError`` 转成当前界面的可执行提示。
+
+    英文界面不能把中文 BEL/超时原因整句丢掉变成 "Unknown error"：这里识别
+    固件 BEL（``can0`` 占用）、slcan 握手超时/错选机械臂口、串口打不开等
+    已知标记，返回翻译后的操作提示；其它异常沿用 ``safe_detail``（英文界面
+    丢掉含中文的未知细节）。原始异常文本由调用方写入日志。
+    """
+    raw = str(err or "")
+    low = raw.lower()
+    if ("ip link set can0 down" in raw or "被占用" in raw
+            or re.search(r"\bbel\b", low)):
+        return i18n.tr("CAN 接口正被占用 —— 先执行 `ip link set can0 down` 再重试")
+    if ("握手超时" in raw or "没有回包" in raw
+            or "确认选的是夹爪串口" in raw
+            or ("slcan" in low and ("timeout" in low or "handshake" in low))):
+        return i18n.tr("等待夹爪串口回包超时 —— 确认选的是夹爪串口（USB interface 3 / MI_03），不是机械臂串口（interface 1 / MI_01）")
+    if ("无法打开串口" in raw or "could not open" in low
+            or "cannot open" in low):
+        return i18n.tr("无法打开夹爪串口 —— 检查通道名、权限以及是否被占用")
+    return i18n.safe_detail(err)
 
 
 class GripperUnavailable(RuntimeError):

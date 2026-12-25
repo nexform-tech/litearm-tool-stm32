@@ -32,6 +32,7 @@ Analysis 之后从 `binaries` / `datas` 里滤掉；`opengl32sw.dll`（20 MB）*
 无 GPU 的机器/远程桌面可能要靠它兜底。
 """
 import os
+import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_all
@@ -63,8 +64,9 @@ EXCLUDES = [
     "PyQt5.QtTextToSpeech", "PyQt5.QtXml", "PyQt5.QtOpenGL",
 ]
 
-# LiteGrip 夹爪是可选依赖（requirements-gripper.txt，全平台；Windows 走 slcan 串口）。
-# 装了就随包收进去（litegrip + 它的 serial extra / pyserial）；没装就跳过 ——
+# LiteGrip 夹爪是可选依赖（requirements-gripper.txt，全平台；夹爪 CDC 串口走 slcan）。
+# Linux（build.sh）与 Windows（build-windows.ps1）打包都会装它，随包收进去
+# （litegrip + 它的 serial extra / pyserial）；没装（例如源码运行）就跳过 ——
 # 夹爪页会写明"未安装 litegrip-python"。
 try:
     from PyInstaller.utils.hooks import collect_all
@@ -82,8 +84,9 @@ a = Analysis(
         # 串口枚举靠 pyserial 的运行时后端, 静态分析看不到
         "serial.tools.list_ports",
         # list_ports 按 os.name 在运行期 import 平台后端（win32 / posix），
-        # 静态分析跟不到；两个都列上，夹爪串口枚举在 Windows 包里才可用
-        "serial.tools.list_ports_windows",
+        # 静态分析跟不到；按当前打包平台只收对应后端（posix 后端保留给
+        # Linux 包，Windows 包只收 list_ports_windows）。
+        *(["serial.tools.list_ports_windows"] if sys.platform == "win32" else []),
         "serial.tools.list_ports_posix",
         # PyOpenGL 的平台后端是按 PYOPENGL_PLATFORM 动态选的, 静态分析看不到
         "OpenGL.platform.glx", "OpenGL.platform.egl",

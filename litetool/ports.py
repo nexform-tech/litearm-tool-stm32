@@ -76,9 +76,34 @@ def find_ports() -> List[Dict[str, object]]:
             rank = 2
         rows.append({"device": dev, "description": label, "_ours": ours,
                      "_rank": rank, "_interface": iface, "_role": role})
-    # 板载口最前（JLink 等其它 USB 串口不得抢占首位），板载里臂口在前，
-    # 系统占位节点垫底
-    rows.sort(key=lambda r: (r["_rank"],
-                             0 if r["_role"] == "arm" else 1,
+    # 板载口最前（JLink 等其它 USB 串口不得抢占首位），板载里臂口在前、
+    # 接口号未知的板载口其次（旧固件/探测失败时唯一候选按臂口处理），
+    # 夹爪口再次，系统占位节点垫底
+    role_order = {"arm": 0, "unknown": 1, "gripper": 2}
+    rows.sort(key=lambda r: (r["_rank"], role_order.get(str(r["_role"]), 3),
                              r["device"]))
     return rows
+
+
+def arm_candidate_devices(rows: Optional[List[Dict[str, object]]] = None) -> List[str]:
+    """机械臂重连/升级后的候选串口（按 ``find_ports`` 的顺序）。
+
+    * 所有 ``_role == "arm"`` 的板载口；
+    * 若整块板只枚举出**一个**板载口且接口号未知（``_role == "unknown"``，
+      旧驱动/受限平台读不到 interface 号），沿用 SDK ``find_cdc_port()`` 的
+      "唯一候选且接口未知"兼容规则，把它当作臂口候选。已知臂口/夹爪口同时
+      在场时绝不把未知口算进来 —— 否则可能拨到夹爪口。
+    """
+    if rows is None:
+        rows = find_ports()
+    board = [r for r in rows if r.get("_role") in ("arm", "gripper", "unknown")]
+    lone_unknown = len(board) == 1 and board[0].get("_role") == "unknown"
+    out: List[str] = []
+    for r in rows:
+        dev = r.get("device")
+        role = r.get("_role")
+        if not dev or dev in out:
+            continue
+        if role == "arm" or (lone_unknown and role == "unknown"):
+            out.append(str(dev))
+    return out

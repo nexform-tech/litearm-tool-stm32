@@ -57,17 +57,26 @@ if [ ! -x "$BUILD_VENV/bin/python" ]; then
 fi
 VPY="$BUILD_VENV/bin/python"
 
-say "2/6 装 SDK (非可编辑) + 运行期依赖 + PyInstaller"
+say "2/6 装 SDK (非可编辑) + 运行期依赖 + 夹爪依赖 + PyInstaller"
 "$VPY" -m pip install -q --upgrade pip
 "$VPY" -m pip install -q "$SDK_SRC"
 "$VPY" -m pip install -q "PyQt5>=5.15" "pyqtgraph>=0.13" "PyOpenGL>=3.1" \
                            "numpy>=1.21" "PyYAML>=6.0" "pyserial>=3.5" \
                            "pyusb>=1.2" "libusb-package>=1.0" pyinstaller
+# 夹爪：与 Windows 包一致，装 requirements-gripper.txt（litegrip-python[serial]
+# + pyserial），PyInstaller 通过 collect_all("litegrip") 收进产物。
+# 发布前提：PyPI 上必须有 litegrip-python>=1.4.0（slcan 串口 transport）。
+if ! "$VPY" -m pip install -q -r "$ROOT/requirements-gripper.txt"; then
+  echo "✗ 夹爪依赖安装失败（requirements-gripper.txt 需要 PyPI 上的 litegrip-python[serial]>=1.4.0）"
+  echo "  发布顺序：先发布 litegrip-python 1.4.0 与 litearm-python 2.6.0，再打本包。"
+  exit 1
+fi
 "$VPY" - <<'PY'
 import sys
-import PyQt5.QtCore as c, pyqtgraph, numpy, yaml, serial, litearm as s
+import PyQt5.QtCore as c, pyqtgraph, numpy, yaml, serial, litegrip, litearm as s
 print(f"  Python {sys.version.split()[0]} | PyQt5 {c.QT_VERSION_STR} | "
       f"pyqtgraph {pyqtgraph.__version__} | numpy {numpy.__version__} | "
+      f"litegrip {getattr(litegrip, '__version__', '?')} | "
       f"SDK {getattr(s, '__version__', '?')}")
 PY
 

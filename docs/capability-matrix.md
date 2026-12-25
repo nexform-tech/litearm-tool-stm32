@@ -7,7 +7,7 @@ required by planning#18.
 
 Status is as of **2026-12-25**, after the implementation pass through PR #36, the
 Chinese/English UI work (issue #12), and the dual-entry slcan / gripper serial change (firmware
-≥ 1.17.0; `litearm-python >= 2.6.0`, `litegrip-python[serial] >= 1.4.0`). Remaining work is
+≥ 1.17.0; `litearm-python >= 1.8.0`, `litegrip-python[serial] >= 1.4.0`). Remaining work is
 joint zeroing (#20) and hardware acceptance on a real arm, gripper, DFU board and Windows CDC.
 
 # Studio → tool capability matrix

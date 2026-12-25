@@ -6,22 +6,22 @@ This guide installs LiteArm Tool STM32, verifies it with the offline test suite,
 
 ## Prerequisites
 
-- Python 3.9 or newer. CI runs 3.12; the tests also pass on 3.13.
+- Python 3.10 or newer. CI runs 3.12; the tests also pass on 3.13.
 - `pip` and a C toolchain are not required. The GUI ships as wheels.
 - A Linux user in the `dialout` group, or root, to open `/dev/ttyACM0`.
 - An arm running firmware `27961a1+` if you need parameter readback (0x2B/0x2C).
 
 ## 1. Install dependencies
 
-`litearm-python` 2.6.0 or newer is not on PyPI. PyPI only has 1.3.0, which lacks the APIs this tool uses (including `usb_interface_number`, required to tell the arm CDC port from the gripper CDC port on firmware ≥ 1.17.0). Install the pinned `v2.6.0` tag, then the remaining dependencies:
+`litearm-python` 1.8.0 or newer is not on PyPI yet. The latest PyPI release lacks the APIs this tool uses (including `usb_interface_number`, required to tell the arm CDC port from the gripper CDC port on firmware ≥ 1.17.0). Install the pinned `v1.8.0` tag, then the remaining dependencies:
 
 ```bash
 cd litearm-tool-stm32
-pip install "litearm-python @ git+https://github.com/nexform-tech/litearm-python.git@v2.6.0"
+pip install "litearm-python @ git+https://github.com/nexform-tech/litearm-python.git@v1.8.0"
 pip install -r requirements.txt
 ```
 
-The `v2.6.0` tag must be published from the SDK's `feat/cdc-interface-port` branch before the pinned install, CI or release build can resolve; until then, use the local editable checkout below.
+The `v1.8.0` tag must be published from the SDK's `feat/cdc-interface-port` branch before the pinned install, CI or release build can resolve; until then, use the local editable checkout below.
 
 Optional gripper support (all platforms; `litegrip-python[serial] >= 1.4.0`, not on PyPI before the 1.4.0 release) is a separate requirement:
 
@@ -53,7 +53,7 @@ Run the offline suite. It needs no hardware:
 QT_QPA_PLATFORM=offscreen python3 -m pytest -q
 ```
 
-Expected result: `780 passed, 13 skipped` (a few skips depend on the host, e.g. `dpkg-deb` or the firmware tree).
+Expected result: `826 passed, 13 skipped` (a few skips depend on the host, e.g. `dpkg-deb` or the firmware tree).
 
 Then start the GUI, choose the serial port, and connect. The top bar shows the firmware version, for example `Litearm1.4.0-7J`, and the status indicator turns green.
 
@@ -61,7 +61,7 @@ Then start the GUI, choose the serial port, and connect. The top bar shows the f
 
 **`ModuleNotFoundError: No module named 'litearm'`**
 
-The SDK is not installed. Run the pinned `pip install` command from step 1. A PyPI install of 1.3.0 does not satisfy the `litearm-python>=2.6.0` requirement.
+The SDK is not installed. Run the pinned `pip install` command from step 1. A PyPI install does not satisfy the `litearm-python>=1.8.0` requirement (the latest PyPI release lacks `usb_interface_number`).
 
 **`Permission denied: /dev/ttyACM0`**
 

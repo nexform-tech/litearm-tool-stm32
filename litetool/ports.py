@@ -1,13 +1,18 @@
 """串口枚举 —— 板载 CDC 排最前，按 USB 接口号区分机械臂/夹爪，其余按名称排序。
 
-SDK 的 `find_cdc_port()` 只回第一个 interface 1 的板载口（够用于自动连接）；
-下拉框需要看得到全部候选，故这里另列一份。
+SDK 的 `find_cdc_port()` 只回**唯一** interface 1 的板载口，多个臂口时返回
+None（绝不猜）；下拉框需要看得到全部候选，故这里另列一份。
 """
 from __future__ import annotations
 
+import inspect
+import re
 from typing import Dict, List, Optional
 
-from litearm.transport import usb_interface_number
+try:  # 旧 SDK 没有这个 helper：退回"接口号未知"，不能拦在启动导入上
+    from litearm.transport import usb_interface_number
+except Exception:  # noqa: BLE001
+    usb_interface_number = None  # type: ignore[assignment]
 
 from litetool import i18n
 
@@ -16,10 +21,65 @@ USB_VID = 0x1D50
 USB_PID = 0x606F
 
 # CDC 接口号：臂 = interface 1（MI_01），夹爪 = interface 3（MI_03）
-_ARM_INTERFACE = 1
-_GRIPPER_INTERFACE = 3
+ARM_USB_INTERFACE = 1
+GRIPPER_USB_INTERFACE = 3
+_ARM_INTERFACE = ARM_USB_INTERFACE
+_GRIPPER_INTERFACE = GRIPPER_USB_INTERFACE
 
 DEFAULT_BAUD = 921600          # CDC 虚拟串口忽略波特率，此处仅占位
+
+
+def natural_key(name: str) -> list:
+    """COM2 < COM10 / ttyACM2 < ttyACM10 —— 数字段按数值比较。
+
+    每一段都是 ``(0, int)`` 或 ``(1, str)`` 元组：混合 int/str 的列表在
+    "以数字开头的设备名" 与字母名比较时会抛 ``TypeError``。
+    """
+    return [(0, int(part)) if part.isdigit() else (1, part.lower())
+            for part in re.split(r"(\d+)", str(name)) if part]
+
+
+def accepts_windows_map(fn) -> bool:
+    """探测 helper 是否支持一次枚举复用 ``windows_map=`` 参数。"""
+    if not callable(fn):
+        return False
+    try:
+        return "windows_map" in inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+def windows_interface_map() -> Optional[dict]:
+    """Windows 注册表 PortName→interface 映射（整个枚举只取一次）。
+
+    SDK 没有对应实现或调用失败时返回 ``None``（逐口探测照常工作）。
+    """
+    try:
+        from litearm import transport as _transport
+    except Exception:  # noqa: BLE001
+        return None
+    for name in ("windows_port_interfaces", "_windows_port_interfaces",
+                 "windows_interface_map"):
+        fn = getattr(_transport, name, None)
+        if not callable(fn):
+            continue
+        try:
+            return fn()
+        except Exception:  # noqa: BLE001
+            return None
+    return None
+
+
+def probe_usb_interface(fn, port, windows_map=None) -> Optional[int]:
+    """调用接口号探测；传入缓存映射时兼容不支持该参数的旧 helper。"""
+    if not callable(fn):
+        return None
+    if windows_map is not None:
+        try:
+            return fn(port, windows_map=windows_map)
+        except TypeError:
+            pass
+    return fn(port)
 
 
 def find_ports() -> List[Dict[str, object]]:
@@ -32,20 +92,34 @@ def find_ports() -> List[Dict[str, object]]:
 
     新固件的同一 VID:PID 下有机械臂（interface 1）和夹爪（interface 3）两个 CDC；
     `_role` 只对板载口有意义（``arm`` / ``gripper`` / ``unknown``），非板载口为 ``""``。
+    单个端口的接口号探测失败只把该口降为 ``unknown``，不拖垮整个枚举；
+    ``comports()`` 失败时返回空列表（"没有发现端口"），让主窗口照常启动。
     """
     try:
         from serial.tools import list_ports
     except Exception:  # noqa: BLE001
         return []
+    try:
+        ports = list(list_ports.comports())
+    except Exception:  # noqa: BLE001 - 枚举整体失败不能炸 MainWindow.__init__
+        return []
+    win_map = (windows_interface_map()
+               if accepts_windows_map(usb_interface_number) else None)
     rows = []
-    for p in list_ports.comports():
-        dev = p.device
+    for p in ports:
+        dev = getattr(p, "device", None)
         if not dev:
             continue
-        desc = (p.description or "").strip()
-        ours = (p.vid == USB_VID and p.pid == USB_PID)
+        desc = (getattr(p, "description", None) or "").strip()
+        vid = getattr(p, "vid", None)
+        pid = getattr(p, "pid", None)
+        ours = (vid == USB_VID and pid == USB_PID)
         if ours:
-            iface: Optional[int] = usb_interface_number(p)
+            try:
+                iface: Optional[int] = probe_usb_interface(
+                    usb_interface_number, p, win_map)
+            except Exception:  # noqa: BLE001 - 探测失败按接口未知处理
+                iface = None
             if iface == _ARM_INTERFACE:
                 role = "arm"
                 label = i18n.tr("✔ LiteArm STM32（机械臂 CDC · MI_01）— {desc}",
@@ -59,11 +133,11 @@ def find_ports() -> List[Dict[str, object]]:
                 label = i18n.tr("✔ LiteArm STM32（板载 CDC）— {desc}",
                                 desc=desc or dev)
             rank = 0
-        elif p.vid is not None:
+        elif vid is not None:
             iface = None
             role = ""
-            vid_pid = (f"{p.vid:04X}:{p.pid:04X}" if p.pid is not None
-                       else f"{p.vid:04X}")
+            vid_pid = (f"{vid:04X}:{pid:04X}" if pid is not None
+                       else f"{vid:04X}")
             label = i18n.tr("{desc}（VID:PID {vid_pid}）— {dev}",
                             desc=desc or i18n.tr("USB 串口"),
                             vid_pid=vid_pid, dev=dev)
@@ -81,7 +155,7 @@ def find_ports() -> List[Dict[str, object]]:
     # 夹爪口再次，系统占位节点垫底
     role_order = {"arm": 0, "unknown": 1, "gripper": 2}
     rows.sort(key=lambda r: (r["_rank"], role_order.get(str(r["_role"]), 3),
-                             r["device"]))
+                             natural_key(str(r["device"]))))
     return rows
 
 
@@ -106,4 +180,40 @@ def arm_candidate_devices(rows: Optional[List[Dict[str, object]]] = None) -> Lis
             continue
         if role == "arm" or (lone_unknown and role == "unknown"):
             out.append(str(dev))
+    return out
+
+
+def arm_reconnect_devices(prefer: Optional[str] = None,
+                          rows: Optional[List[Dict[str, object]]] = None) -> List[str]:
+    """机械臂重连/升级候选：上次端口（若仍是臂口）+ 枚举到的臂口。
+
+    安全规则：
+    * 上次端口的当前角色若是夹爪口（或非板载口），不再作为机械臂候选；
+    * 只有一块臂板时，上次端口不在枚举结果里（重枚举改名/暂时掉线）仍先试它，
+      再回退到唯一的臂口；
+    * 同时有多块臂板时**绝不**扇出到别的板：只试上次那块臂口（若它仍是臂口）
+      或它已不在枚举结果时只试旧名字；无法确认是哪块板就返回空列表停止重连，
+      而不是悄悄连到另一块机械臂上。
+    """
+    if rows is None:
+        rows = find_ports()
+    arm_devs = arm_candidate_devices(rows)
+    roles = {str(r["device"]): r.get("_role") for r in rows if r.get("device")}
+    p = str(prefer) if prefer else ""
+    if p and p in roles:
+        hint_ok = p in arm_devs
+    else:
+        hint_ok = bool(p)
+
+    if len(arm_devs) > 1:
+        if p and p in arm_devs:
+            return [p]
+        if hint_ok and p not in roles:
+            return [p]
+        return []
+
+    out: List[str] = [p] if hint_ok else []
+    for dev in arm_devs:
+        if dev not in out:
+            out.append(dev)
     return out

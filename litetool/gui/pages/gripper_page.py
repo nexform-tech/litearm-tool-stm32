@@ -5,38 +5,69 @@
 链路与机械臂串口互不相干，所以本页不参与顶栏的运动解锁，也不占用
 `SdkWorker` 的队列。急停/释放是**旁路**零力矩帧，不排队等长 `grasp` 走完。
 
+线程边界：`GripperWorker` 在 `gripper-worker` 线程上运行，它只通过
+`task_done` / `log_line` / `worker_online` 三个 Qt 信号回到 GUI 线程；页面
+控件与 `_log_fn` 只在 GUI 线程被触碰。
+
 未安装 `litegrip-python` 时，页面保留但连接按钮禁用，并在页头写明原因 ——
 不做成"点下去没反应"。
 """
 from __future__ import annotations
 
-from PyQt5.QtCore import QTimer
+import logging
+
+from PyQt5.QtCore import QTimer, pyqtSignal
 from PyQt5.QtWidgets import (QComboBox, QFileDialog, QLabel, QLineEdit,
                              QMessageBox, QPlainTextEdit, QPushButton,
                              QVBoxLayout, QWidget)
 
 from litetool import i18n
-from litetool.gripper import (GripperWorker, connect_error_message,
-                              list_channels, list_serial_channels)
+from litetool.gripper import (LITEGRIP_MIN_VERSION, GripperWorker,
+                              connect_error_message, list_channels,
+                              list_serial_channels, serial_enumeration_status)
 from litetool.gui.i18n_ui import (TrButton, TrLabel, tr_items, tr_placeholder,
                                   tr_tooltip)
 from litetool.gui.pages.common import group, hint, note, row, spin
 from litetool.gui.widgets import Banner, mono_label
 
 TICK_MS = 100
+_LOG_LIMIT = 500
+
+_log = logging.getLogger(__name__)
 
 
 class GripperPage(QWidget):
+    #: Worker 线程 → GUI 线程的回调桥（AutoConnection：跨线程排队，同线程直调）。
+    task_done = pyqtSignal(object)
+    log_line = pyqtSignal(str)
+    worker_online = pyqtSignal(bool, str)
+
     def __init__(self, settings, worker=None, parent=None):
         super().__init__(parent)
         self._settings = settings
         self._log_fn = None
+        self._log_lines: list[str] = []
         self._busy = False
         self._online = False
-        self._worker = worker or GripperWorker(log=self._log)
-        self._avail, self._why = self._worker.available()
+        self._connecting = False
+        self._upgrading = False
         self._calib = None
         self._sdk_warned = False
+        self._pending_calib_refresh = False
+        self._last_serials: list[str] = []
+        self._last_cans: list[str] = []
+        self._serial_status = "ok"
+        self._serial_error = ""
+        self._no_channels = True
+
+        self.task_done.connect(self._on_task)
+        self.log_line.connect(self._append_log)
+        self.worker_online.connect(self._on_worker_online)
+        self._worker = worker or GripperWorker(
+            log=self.log_line.emit,
+            on_task=self.task_done.emit,
+            on_online=self.worker_online.emit)
+        self._avail, self._why = self._worker.available()
 
         # 不可用原因必须**顶在页头**：连接按钮灰掉时，用户只剩这一个解释入口
         # （见 issue #44 —— 原因原本只写在连接组底部的小灰字里，读起来像按钮坏了）。
@@ -59,7 +90,6 @@ class GripperPage(QWidget):
         self.channel_hint.setStyleSheet("color:#d8a13a;")
         self.channel_hint.setWordWrap(True)
         self.channel_hint.setVisible(False)
-        self._no_channels = True
         self.can_id = spin(1, 127, 8, 1, decimals=0)
         self.mst_id = spin(0, 127, 0, 1, decimals=0)
         tr_tooltip(self.mst_id, "0 = 自动探测；非 0 时作为状态帧的 master ID")
@@ -179,12 +209,13 @@ class GripperPage(QWidget):
         self._timer.start(TICK_MS)
         self._refresh_channels()
         self._render_avail()
+        self._render_conn(False)
         self._refresh()
 
     # ---------------- 外部 ----------------
     @property
     def available(self) -> bool:
-        """是否具备夹爪能力（`litegrip-python` 是否可导入）。"""
+        """是否具备夹爪能力（`litegrip-python` 与 pyserial 是否可用）。"""
         return bool(self._avail)
 
     @property
@@ -195,6 +226,15 @@ class GripperPage(QWidget):
     def set_log(self, fn):
         self._log_fn = fn
 
+    def refresh_channels(self):
+        """公开的重新枚举入口（升级重连/外部刷新调用）。"""
+        self._refresh_channels()
+
+    def set_upgrading(self, active: bool):
+        """升级期间禁用夹爪连接/动作按钮，避免对着 bootloader 发命令。"""
+        self._upgrading = bool(active)
+        self._refresh()
+
     def shutdown(self):
         self._timer.stop()
         try:
@@ -202,10 +242,23 @@ class GripperPage(QWidget):
         except Exception:  # noqa: BLE001 - 退出不该被夹爪卡住
             pass
 
-    def _log(self, msg: str):
-        self.log_view.appendPlainText(str(msg))
+    def _append_log(self, msg: str):
+        """GUI 线程日志槽：worker 日志经 `log_line` 信号排队到这里。"""
+        text = str(msg)
+        self._log_lines.append(text)
+        if len(self._log_lines) > _LOG_LIMIT:
+            del self._log_lines[:len(self._log_lines) - _LOG_LIMIT]
+            self.log_view.clear()
+            for line in self._log_lines:
+                self.log_view.appendPlainText(line)
+        else:
+            self.log_view.appendPlainText(text)
         if self._log_fn is not None:
-            self._log_fn(str(msg))
+            self._log_fn(text)
+
+    def _log(self, msg: str):
+        # 仅在 GUI 线程调用；worker 的日志走 logger → log_line 信号。
+        self._append_log(msg)
 
     # ---------------- 连接 ----------------
     def _item_data_for_label(self, text: str):
@@ -255,9 +308,20 @@ class GripperPage(QWidget):
 
     def _render_channel_hint(self) -> None:
         if self._no_channels:
-            self.channel_hint.setText(i18n.tr(
-                "未发现夹爪串口或 CAN 接口；请检查 USB 连接或 CAN 驱动，"
-                "也可手动输入通道名"))
+            if self._serial_status == "pyserial_missing":
+                text = i18n.tr(
+                    '未发现夹爪串口：未安装 pyserial —— 运行 `pip install '
+                    '"litegrip-python[serial]"`；也可手动输入通道名')
+            elif self._serial_status == "enum_failed":
+                text = i18n.tr(
+                    "枚举夹爪串口失败：{err}；请检查 USB 连接或手动输入通道名",
+                    err=i18n.safe_detail(self._serial_error)
+                    or i18n.tr("未知错误"))
+            else:
+                text = i18n.tr(
+                    "未发现夹爪串口或 CAN 接口；请检查 USB 连接或 CAN 驱动，"
+                    "也可手动输入通道名")
+            self.channel_hint.setText(text)
             self.channel_hint.setVisible(True)
             self.channel.lineEdit().setPlaceholderText(
                 i18n.tr("无可用通道，可手动输入"))
@@ -266,18 +330,10 @@ class GripperPage(QWidget):
             self.channel_hint.setVisible(False)
             self.channel.lineEdit().setPlaceholderText("")
 
-    def _refresh_channels(self):
-        """重新枚举夹爪串口与 CAN 接口，保留已选/手输的通道。
-
-        串口（USB interface 3）排在 CAN 接口之前。首次或当前值为空时默认
-        第一个夹爪串口，没有串口（旧固件）才回退第一个 CAN 接口。两者都没有
-        时不硬编码 can0，只显示原因并允许手动输入。
-        """
+    def _apply_channels(self, serials, cans) -> None:
+        """按给定的枚举结果重建下拉标签；不触碰硬件。"""
         cur = self._current_channel()
         manual = self._is_manual_channel()
-        serials = [str(d) for d in (list_serial_channels() or []) if d]
-        cans = [str(n) for n in (list_channels() or []) if n]
-
         self.channel.blockSignals(True)
         self.channel.clear()
         for dev in serials:
@@ -286,7 +342,7 @@ class GripperPage(QWidget):
             self.channel.addItem(i18n.tr("CAN 接口（{name}）", name=name), name)
 
         idx = -1
-        if cur and cur in serials + cans:
+        if cur and cur in list(serials) + list(cans):
             idx = self._find_channel_item(cur)
         elif cur and manual:
             # 手输的名字保留在列表中：刷新不能把手打的值吞掉。
@@ -301,19 +357,71 @@ class GripperPage(QWidget):
             self.channel.setEditText("")
         self.channel.blockSignals(False)
 
-        self._no_channels = self.channel.count() == 0
+        # 提示反映**真实枚举**结果，而不是合成的手输条目。
+        self._no_channels = not (serials or cans)
         self._render_channel_hint()
 
+    def _refresh_channels(self):
+        """重新枚举夹爪串口与 CAN 接口，保留已选/手输的通道。
+
+        串口（USB interface 3）排在 CAN 接口之前。首次或当前值为空时默认
+        第一个夹爪串口，没有串口（旧固件）才回退第一个 CAN 接口。两者都没有
+        时不硬编码 can0，只显示原因并允许手动输入。瞬时枚举失败时保留上一轮
+        列表与当前选择（尤其是在连接中），不把它静默清空。
+        """
+        list_error = ""
+        try:
+            serials = [str(d) for d in (list_serial_channels() or []) if d]
+        except Exception as e:  # noqa: BLE001 - 枚举异常按失败处理，不炸槽
+            serials = []
+            list_error = str(e)
+        try:
+            cans = [str(n) for n in (list_channels() or []) if n]
+        except Exception as e:  # noqa: BLE001
+            cans = []
+            list_error = list_error or str(e)
+
+        status, serr = ("ok", "")
+        if not serials:
+            try:
+                status, serr = serial_enumeration_status()
+            except Exception as e:  # noqa: BLE001
+                status, serr = "enum_failed", str(e)
+            if list_error and status == "ok":
+                status, serr = "enum_failed", list_error
+
+        transient = (not serials and not cans
+                     and (status == "enum_failed" or bool(list_error)))
+        if transient and (self._last_serials or self._last_cans):
+            # 保留上一轮可用列表：连接中的通道选择不能被瞬时枚举失败清空。
+            serials = list(self._last_serials)
+            cans = list(self._last_cans)
+        else:
+            self._last_serials, self._last_cans = list(serials), list(cans)
+        self._serial_status = status if not serials else "ok"
+        self._serial_error = serr
+        self._apply_channels(serials, cans)
+
     def _toggle_connect(self):
+        if self._connecting or self._upgrading:
+            return
         if self._worker.online:
-            self._worker.close()
+            self._connecting = True
             self._refresh()
+            try:
+                self._worker.close()
+            finally:
+                self._busy = False
+                self._connecting = False
+                self._refresh()
             return
         top = self._current_channel()
         if not top:
             self._log(i18n.tr(
                 "[WARN] 没有可用的夹爪通道；请先选择或手动输入通道名"))
             return
+        self._connecting = True
+        self._refresh()
         try:
             self._worker.open(
                 channel=top,
@@ -323,13 +431,15 @@ class GripperPage(QWidget):
                 calibration_path=self.calib_path.text().strip() or None,
             )
         except Exception as e:  # noqa: BLE001 - 用户要看到原因
-            # 日志保留原始详情（含 SDK 的 BEL/超时说明），弹窗显示当前语言的
-            # 可执行提示 —— 英文界面不能把中文原文丢掉只剩 "Unknown error"。
-            self._log(i18n.tr("[ERR] 夹爪连接失败: {err}", err=str(e)))
-            QMessageBox.critical(
-                self, i18n.tr("夹爪连接失败"),
-                connect_error_message(e) or i18n.tr("未知错误"))
-        self._refresh()
+            # 可见日志/弹窗用当前语言的提示（英文界面不留中文）；原始详情只进
+            # 调试日志，便于现场排查。
+            _log.debug("gripper connect failed: %s", e)
+            message = connect_error_message(e) or i18n.tr("未知错误")
+            self._log(i18n.tr("[ERR] 夹爪连接失败: {err}", err=message))
+            QMessageBox.critical(self, i18n.tr("夹爪连接失败"), message)
+        finally:
+            self._connecting = False
+            self._refresh()
 
     # ---------------- 动作 ----------------
     def _toggle_enable(self):
@@ -339,9 +449,9 @@ class GripperPage(QWidget):
         self._busy = True
         self._refresh()
         if enabled:
-            self._worker.disable(cb=self._on_task)
+            self._worker.disable(cb=self.task_done.emit)
         else:
-            self._worker.enable(cb=self._on_task)
+            self._worker.enable(cb=self.task_done.emit)
 
     def _act(self, label: str, fn):
         if not self._worker.online:
@@ -349,7 +459,7 @@ class GripperPage(QWidget):
             return
         self._busy = True
         self._refresh()
-        fn(cb=self._on_task)
+        fn(cb=self.task_done.emit)
 
     def _act_calibration(self):
         self._act("读取标定", self._worker.calibration)
@@ -359,12 +469,12 @@ class GripperPage(QWidget):
         hold = float(self.hold.value())
         self._busy = True
         self._refresh()
-        self._worker.grasp(force, hold, cb=self._on_task)
+        self._worker.grasp(force, hold, cb=self.task_done.emit)
 
     def _on_stop(self):
         ok, why = self._worker.stop_now()
         self._log((i18n.tr("[WARN] 夹爪停止: ") if ok
-                   else i18n.tr("[ERR] 夹爪停止未完整生效: ")) + why)
+                   else i18n.tr("[ERR] 夹爪停止未完整生效: ")) + str(why))
 
     def _on_write_zero(self):
         if not self._worker.online:
@@ -378,7 +488,7 @@ class GripperPage(QWidget):
             return
         self._busy = True
         self._refresh()
-        self._worker.write_zero(cb=self._on_task)
+        self._worker.write_zero(cb=self.task_done.emit)
 
     def _pick_calibration(self):
         path, _ = QFileDialog.getOpenFileName(self, i18n.tr("选择标定文件"), "",
@@ -393,9 +503,10 @@ class GripperPage(QWidget):
                                               i18n.tr("JSON (*.json);;全部 (*)"))
         if not path:
             return
+        self._pending_calib_refresh = True
         self._busy = True
         self._refresh()
-        self._worker.load_calibration(path=path, cb=self._on_task)
+        self._worker.load_calibration(path=path, cb=self.task_done.emit)
 
     def _save_calibration(self):
         if not self._worker.online:
@@ -407,12 +518,20 @@ class GripperPage(QWidget):
             return
         self._busy = True
         self._refresh()
-        self._worker.save_calibration(path, cb=self._on_task)
+        self._worker.save_calibration(path, cb=self.task_done.emit)
 
     def _on_task(self, res):
+        if self._pending_calib_refresh:
+            self._pending_calib_refresh = False
+            if res.ok and not isinstance(res.value, dict):
+                # 兼容只返回 bool 的旧 worker/SDK：再排一次 calibration() 刷新摘要。
+                self._log(("[OK] " if res.ok else "[ERR] ") + res.text)
+                self._worker.calibration(cb=self.task_done.emit)
+                self._refresh()
+                return
         self._busy = False
         self._log(("[OK] " if res.ok else "[ERR] ") + res.text)
-        if res.ok and res.value and isinstance(res.value, dict):
+        if res.ok and isinstance(res.value, dict):
             self._calib = res.value
             self._render_calib()
         self._refresh()
@@ -446,20 +565,51 @@ class GripperPage(QWidget):
         if v is None:
             self.calib_lbl.setText("—")
             return
+        raw_mount = v.get("mount")
+        if raw_mount == "normal":
+            mount = i18n.tr("正装模板")
+        elif raw_mount == "reverse":
+            mount = i18n.tr("反装模板")
+        elif raw_mount:
+            mount = i18n.tr(str(raw_mount))
+        else:
+            mount = i18n.tr("未标定")
         self.calib_lbl.setText(i18n.tr(
             "通道 {channel} · CAN 0x{can_id:02X} · MST {mst} · 方向 {mount} · "
             "行程 {travel:.1f} mm · {state}",
             channel=v['channel'], can_id=int(v['can_id']), mst=v['mst_id'],
-            mount=i18n.tr(v['mount'] or "未标定"),
+            mount=mount,
             travel=v['travel_mm'],
             state=i18n.tr("已标定") if v['calibrated'] else i18n.tr("未标定")))
 
+    def _retranslate_log(self) -> None:
+        """重写页内日志：能匹配翻译表的行重译，英文界面丢弃不可译中文行。"""
+        self.log_view.clear()
+        for line in self._log_lines:
+            text = i18n.tr(line)
+            if i18n.language() == "en" and i18n.has_chinese(text):
+                continue
+            self.log_view.appendPlainText(text)
+
     def retranslate(self) -> None:
-        self._refresh_channels()      # 下拉标签/提示按新语言重写，选择保持不变
+        # 只按缓存枚举重建标签 —— 切语言不在 GUI 线程重跑 pyserial/注册表。
+        self._apply_channels(self._last_serials, self._last_cans)
+        self._retranslate_log()
         self._render_avail()
         self._render_conn(bool(self._worker.online))
         self._render_calib()
         self._tick()
+
+    def _on_worker_online(self, _ok: bool, _why: str) -> None:
+        self._tick()
+
+    def _clear_telemetry(self) -> None:
+        self._busy = False
+        for lb in (self.pos_lbl, self.force_lbl, self.tau_lbl,
+                   self.temp_lbl, self.err_lbl, self.fresh_lbl):
+            lb.setText("—")
+        self._calib = None
+        self._render_calib()
 
     def _tick(self):
         online = bool(self._worker.online)
@@ -467,10 +617,8 @@ class GripperPage(QWidget):
             self._online = online
             self._render_conn(online)
             if not online:
-                for lb in (self.pos_lbl, self.force_lbl, self.tau_lbl,
-                           self.temp_lbl, self.err_lbl, self.fresh_lbl):
-                    lb.setText("—")
-        st = self._worker.state
+                self._clear_telemetry()
+        st = self._worker.state if online else None
         if st is not None:
             self._render_state(st)
         self._warn_sdk_gaps()
@@ -534,16 +682,23 @@ class GripperPage(QWidget):
         self._sdk_warned = True
         self._log(i18n.tr(
             "[WARN] 已安装的 litegrip-python 不兼容：{gaps}；请安装 PyPI 的 "
-            "litegrip-python>=1.3.1", gaps=", ".join(gaps)))
+            "litegrip-python>={ver}", gaps=", ".join(gaps),
+            ver=LITEGRIP_MIN_VERSION))
 
     def _refresh(self):
         online = bool(self._worker.online)
         enabled = bool(getattr(self._worker.state, "is_enabled", False)) if online else False
-        can = online and not self._busy
+        idle_ui = not self._connecting and not self._upgrading
+        ready = idle_ui and not self._busy
+        can = online and ready
         has_refresh = online and self._worker.supports("refresh_status")
         keepalive = online and self._worker.can_keep_alive()
-        self.btn_conn.setEnabled(self._avail)
-        self.btn_conn.setText(i18n.tr("断开") if online else i18n.tr("连接"))
+        self.btn_conn.setEnabled(self._avail and idle_ui)
+        if self._connecting:
+            self.btn_conn.setText(i18n.tr("连接中…") if not online
+                                  else i18n.tr("断开中…"))
+        else:
+            self.btn_conn.setText(i18n.tr("断开") if online else i18n.tr("连接"))
         # 发不出保活帧时使能必然在 ~100 ms 后自锁 0x0D：按钮不能看起来可用。
         self.btn_enable.setEnabled(can and keepalive)
         self.btn_enable.setText(i18n.tr("失能") if enabled else i18n.tr("使能"))
@@ -559,13 +714,14 @@ class GripperPage(QWidget):
         self.btn_refresh.setEnabled(can and has_refresh)
         self.btn_refresh.setToolTip(
             "" if not online or has_refresh else i18n.tr(
-                "已安装的 litegrip-python 缺少 refresh_status()（需要 >=1.3.1）"))
-        self.btn_stop.setEnabled(online)      # 停止永远比其它动作可达
+                "已安装的 litegrip-python 缺少 refresh_status()（需要 >={ver}）",
+                ver=LITEGRIP_MIN_VERSION))
+        self.btn_stop.setEnabled(online and not self._upgrading)  # 停止永远比其它动作可达
         self.force.setEnabled(True)
         self.hold.setEnabled(True)
         for w in (self.channel, self.btn_channels, self.can_id, self.mst_id,
                   self.mount, self.calib_path, self.btn_browse):
-            w.setEnabled(not online)          # 身份改动要求重新连接
+            w.setEnabled(not online and idle_ui)   # 身份改动要求重新连接
         if not self._avail:
             self.conn_lbl.setText(i18n.tr("● 不可用 — {why}",
                                           why=i18n.tr(self._why)))

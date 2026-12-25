@@ -60,15 +60,20 @@ VPY="$BUILD_VENV/bin/python"
 say "2/6 装 SDK (非可编辑) + 运行期依赖 + 夹爪依赖 + PyInstaller"
 "$VPY" -m pip install -q --upgrade pip
 "$VPY" -m pip install -q "$SDK_SRC"
-"$VPY" -m pip install -q "PyQt5>=5.15" "pyqtgraph>=0.13" "PyOpenGL>=3.1" \
-                           "numpy>=1.21" "PyYAML>=6.0" "pyserial>=3.5" \
-                           "pyusb>=1.2" "libusb-package>=1.0" pyinstaller
+# 安装即断言：SDK 缺少接口号 helper（<1.8.0）时立刻给出可读原因，而不是
+# 等到后面冻结/启动才抛裸 ImportError。
+if ! "$VPY" -c "from litearm.transport import usb_interface_number" 2>/dev/null; then
+  echo "✗ 安装的 litearm-python 缺少 usb_interface_number（需要 >=1.8.0）。"
+  echo "  SDK 源码：$SDK_SRC；请更新到含 USB 接口号识别的 litearm-python ≥1.8.0。"
+  exit 1
+fi
+"$VPY" -m pip install -q -r "$ROOT/requirements.txt" pyinstaller
 # 夹爪：与 Windows 包一致，装 requirements-gripper.txt（litegrip-python[serial]
 # + pyserial），PyInstaller 通过 collect_all("litegrip") 收进产物。
 # 发布前提：PyPI 上必须有 litegrip-python>=1.4.0（slcan 串口 transport）。
 if ! "$VPY" -m pip install -q -r "$ROOT/requirements-gripper.txt"; then
   echo "✗ 夹爪依赖安装失败（requirements-gripper.txt 需要 PyPI 上的 litegrip-python[serial]>=1.4.0）"
-  echo "  发布顺序：先发布 litegrip-python 1.4.0 与 litearm-python 2.6.0，再打本包。"
+  echo "  发布顺序：先发布 litegrip-python 1.4.0 与 litearm-python 1.8.0，再打本包。"
   exit 1
 fi
 "$VPY" - <<'PY'

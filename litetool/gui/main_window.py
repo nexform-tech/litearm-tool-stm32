@@ -658,6 +658,9 @@ class MainWindow(QMainWindow):
         """升级期间锁死连接/解锁入口 —— 设备在 bootloader 里，普通命令一律不可达。"""
         active = bool(active)
         self._upgrading = active
+        gpage = self.pages.get("gripper")
+        if gpage is not None and hasattr(gpage, "set_upgrading"):
+            gpage.set_upgrading(active)
         if active:
             self.btn_conn.setEnabled(False)
             self.unlock_cb.setEnabled(False)
@@ -674,32 +677,28 @@ class MainWindow(QMainWindow):
     def _render_gripper_nav(self):
         """导航里的夹爪 tooltip 按当前语言/可用性重写（缺失时写明原因）。"""
         page = self.pages.get("gripper")
-        item = self.nav._items.get("gripper")
+        item = self.nav.item("gripper")
         if page is None or item is None:
             return
         if page.available:
-            item.setToolTip(0, i18n.tr("LiteGrip：连接/使能/开合/抓取/标定"))
+            self.nav.set_tooltip(
+                "gripper", i18n.tr("LiteGrip：连接/使能/开合/抓取/标定"))
         else:
-            item.setToolTip(0, i18n.tr("LiteGrip 不可用：{why}",
-                                       why=page.unavailable_reason))
+            self.nav.set_tooltip(
+                "gripper", i18n.tr("LiteGrip 不可用：{why}",
+                                   why=page.unavailable_reason))
 
     def _upgrade_candidates(self, hint: str | None) -> list:
         """升级后重连候选：上次的端口 → 板载臂口（interface 1）。
 
         端口名重枚举后会变，所以必须发现；同 VID:PID 的夹爪口（interface 3）
-        绝不进入机械臂候选。唯一板载口且接口号未知时沿用 `arm_candidate_devices`
-        的单口兼容回退。
+        绝不进入机械臂候选，多块臂板时也不扇出到别的板（见
+        `ports.arm_reconnect_devices`）。唯一板载口且接口号未知时沿用单口兼容回退。
         """
-        out: list = []
-        if hint:
-            out.append(hint)
         try:
-            for dev in ports_mod.arm_candidate_devices():
-                if dev not in out:
-                    out.append(dev)
-        except Exception:  # noqa: BLE001 - 枚举失败不该让重连直接放弃
-            pass
-        return out
+            return ports_mod.arm_reconnect_devices(prefer=hint)
+        except Exception:  # noqa: BLE001 - 枚举失败仍可试上次的口
+            return [hint] if hint else []
 
     def _reconnect_after_upgrade(self, hint: str):
         """由升级线程通过信号请求，在 GUI 线程上真正重连 —— 保证 online 信号有顺序。"""
@@ -718,6 +717,9 @@ class MainWindow(QMainWindow):
                 self._log(i18n.tr("[WARN] 升级后重连失败 {detail}", detail=last))
                 continue
             self._refresh_ports()
+            gpage = self.pages.get("gripper")
+            if gpage is not None and hasattr(gpage, "refresh_channels"):
+                gpage.refresh_channels()
             fw.reconnect_finished(True, port, self.worker.firmware, "")
             self._log(i18n.tr("[OK] 升级后已重新连接: {port} · {fw}",
                               port=port, fw=self.worker.firmware))

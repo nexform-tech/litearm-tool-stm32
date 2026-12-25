@@ -529,18 +529,14 @@ class SdkWorker:
         只认臂口（board CDC interface 1；唯一板载口且接口号未知时沿用 SDK 的
         单口兼容回退）：夹爪口（interface 3）、其它 USB 串口以及系统占位节点
         都不试，否则断线重连可能拨到夹爪口，或对着幽灵 COM 口白等一个写超时。
+        多块臂板同时在枚举结果里时不扇出到别的板 —— 见 `ports.arm_reconnect_devices`。
         """
-        out = []
-        if self._port:
-            out.append(self._port)
         try:
             from litetool import ports as ports_mod
-            for dev in ports_mod.arm_candidate_devices():
-                if dev not in out:
-                    out.append(dev)
+            return ports_mod.arm_reconnect_devices(prefer=self._port)
         except Exception as e:  # noqa: BLE001 - 枚举失败仍可试上次的口
             self._log(i18n.tr("[WARN] 重连时串口枚举失败: {err}", err=e))
-        return out
+            return [self._port] if self._port else []
 
     def _reconnect(self, token: _RunToken) -> bool:
         """按退避重拨，直到成功或这一代的令牌置位。返回是否已恢复在线。"""

@@ -70,6 +70,15 @@ if (-not (Test-Path (Join-Path $SdkSrc "pyproject.toml"))) {
 }
 & $Vpy -m pip install -q --upgrade pip
 & $Vpy -m pip install -q $SdkSrc
+# 安装即断言：旧 SDK 缺少接口号 helper（需要 >=1.8.0）时立刻给出可读原因。
+$oldEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+& $Vpy -c "from litearm.transport import usb_interface_number"
+$sdkCode = $LASTEXITCODE
+$ErrorActionPreference = $oldEap
+if ($sdkCode -ne 0) {
+    throw "安装的 litearm-python 缺少 usb_interface_number（需要 >=1.8.0）：$SdkSrc"
+}
 & $Vpy -m pip install -q -r (Join-Path $Root "requirements.txt") pyinstaller pytest
 if ($LASTEXITCODE -ne 0) { throw "依赖安装失败" }
 # 夹爪：litegrip-python[serial]（slcan 串口 transport）+ pyserial 一起随包收进

@@ -189,3 +189,85 @@ def test_arm_candidates_never_mix_unknown_with_other_board_ports():
         {"device": "/dev/ttyACM2", "_rank": 0, "_role": "gripper"},
         {"device": "/dev/ttyACM3", "_rank": 0, "_role": "unknown"},
     ]) == []
+
+
+def test_comports_failure_returns_empty_instead_of_aborting(monkeypatch):
+    from serial.tools import list_ports
+
+    def boom():
+        raise RuntimeError("enumeration blew up")
+
+    monkeypatch.setattr(list_ports, "comports", boom)
+    assert P.find_ports() == []
+
+
+def test_one_failing_probe_only_downgrades_that_board_port(monkeypatch):
+    from serial.tools import list_ports
+    rows = [
+        _Port("/dev/ttyACM1", P.USB_VID, P.USB_PID, "STM32 Virtual ComPort"),
+        _Port("/dev/ttyACM2", P.USB_VID, P.USB_PID, "STM32 Virtual ComPort"),
+        _Port("/dev/ttyACM3", P.USB_VID, P.USB_PID, "STM32 Virtual ComPort"),
+    ]
+
+    def probe(p):
+        if p.device == "/dev/ttyACM2":
+            raise RuntimeError("registry unreadable")
+        return {"/dev/ttyACM1": 1, "/dev/ttyACM3": 3}[p.device]
+
+    monkeypatch.setattr(list_ports, "comports", lambda: rows)
+    monkeypatch.setattr(P, "usb_interface_number", probe)
+    f = P.find_ports()
+    roles = {r["device"]: r["_role"] for r in f}
+    assert roles == {"/dev/ttyACM1": "arm",
+                     "/dev/ttyACM2": "unknown",
+                     "/dev/ttyACM3": "gripper"}
+    row = next(r for r in f if r["device"] == "/dev/ttyACM2")
+    assert row["_interface"] is None
+    assert "板载 CDC" in row["description"]
+
+
+def test_interface_map_is_fetched_once_per_enumeration(monkeypatch):
+    from serial.tools import list_ports
+    rows = [
+        _Port("/dev/ttyACM1", P.USB_VID, P.USB_PID, "STM32 Virtual ComPort"),
+        _Port("/dev/ttyACM2", P.USB_VID, P.USB_PID, "STM32 Virtual ComPort"),
+    ]
+    seen = []
+    maps = []
+
+    def probe(p, windows_map=None):
+        seen.append((p.device, windows_map))
+        return {"/dev/ttyACM1": 1, "/dev/ttyACM2": 3}[p.device]
+
+    map_obj = {"COM1": 1, "COM2": 3}
+
+    def fake_map():
+        maps.append(1)
+        return map_obj
+
+    monkeypatch.setattr(list_ports, "comports", lambda: rows)
+    monkeypatch.setattr(P, "usb_interface_number", probe)
+    monkeypatch.setattr(P, "windows_interface_map", fake_map)
+    f = P.find_ports()
+    assert maps == [1], "注册表映射整次枚举只取一次"
+    assert [role for _, role in ((r["device"], r["_role"]) for r in f)] == \
+        ["arm", "gripper"]
+    assert all(m == map_obj for _, m in seen)
+
+
+def test_natural_key_is_uniform_tuples_and_sorts_com2_before_com10():
+    assert P.natural_key("COM2") < P.natural_key("COM10")
+    assert P.natural_key("/dev/ttyACM2") < P.natural_key("/dev/ttyACM10")
+    # 混合 int/str 的旧 key 在数字开头 vs 字母开头时会 TypeError。
+    assert P.natural_key("2abc") < P.natural_key("abc")
+
+
+def test_non_board_ports_use_natural_order(monkeypatch):
+    from serial.tools import list_ports
+    rows = [
+        _Port("COM10", 0x0403, 0x6001, "FTDI"),
+        _Port("COM2", 0x0403, 0x6001, "FTDI"),
+    ]
+    monkeypatch.setattr(list_ports, "comports", lambda: rows)
+    monkeypatch.setattr(P, "usb_interface_number", lambda p: None)
+    assert [r["device"] for r in P.find_ports()] == ["COM2", "COM10"]

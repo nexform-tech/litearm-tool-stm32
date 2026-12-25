@@ -35,12 +35,12 @@ jobs:
       - name: Install
         # litearm-python is not on PyPI; pin the release that provides
         # `usb_interface_number` plus the 2.x fault-detail / error-description API.
-        # RELEASE PREREQUISITE: requires litearm-python >=2.6.0 / the v2.6.0 tag
+        # RELEASE PREREQUISITE: requires litearm-python >=1.8.0 / the v1.8.0 tag
         # (published from feat/cdc-interface-port) to exist before this pin resolves.
         # The project is not pip-installable on this branch (flat layout), so tests
         # rely on `pythonpath = ["."]` from pyproject.toml instead of `pip install -e .`.
         run: |
-          pip install "litearm-python @ git+https://github.com/nexform-tech/litearm-python.git@v2.6.0"
+          pip install "litearm-python @ git+https://github.com/nexform-tech/litearm-python.git@v1.8.0"
           pip install -r requirements.txt pytest
 
       - name: Test
@@ -64,9 +64,9 @@ jobs:
           cache: pip
 
       - name: Install
-        # Same SDK pin as the Linux job: requires litearm-python >=2.6.0 / v2.6.0 tag.
+        # Same SDK pin as the Linux job: requires litearm-python >=1.8.0 / v1.8.0 tag.
         run: |
-          pip install "litearm-python @ git+https://github.com/nexform-tech/litearm-python.git@v2.6.0"
+          pip install "litearm-python @ git+https://github.com/nexform-tech/litearm-python.git@v1.8.0"
           pip install -r requirements.txt pytest
 
       - name: Test

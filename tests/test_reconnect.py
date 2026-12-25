@@ -115,7 +115,7 @@ def test_reconnect_prefers_last_port_then_falls_back(monkeypatch):
 
     monkeypatch.setattr("litetool.ports.find_ports",
                         lambda: [{"device": "p2", "_role": "arm"},
-                                 {"device": "p3", "_role": "arm"}])
+                                 {"device": "p3", "_role": ""}])
     w = SdkWorker(arm_factory=factory, offline_timeout=0.05, idle_timeout=0.005,
                   reconnect_initial_s=0.01, reconnect_max_s=0.02)
     try:
@@ -124,7 +124,7 @@ def test_reconnect_prefers_last_port_then_falls_back(monkeypatch):
         first.silent = True
         assert wait_for(lambda: w.online and w.arm is second)
         assert calls[0] == "p1" and calls[1] == "p1", "重连先试上次成功的口"
-        assert "p2" in calls, "上次的口不行时要重新枚举并试其它口"
+        assert "p2" in calls, "上次的口不行时要重新枚举并试唯一的臂口"
         assert w._port == "p2"
     finally:
         w.close()
@@ -212,19 +212,28 @@ def test_reconnect_skips_non_usb_placeholder_ports(monkeypatch):
         w.close()
 
 
-def test_candidate_ports_are_last_port_then_arm_only(monkeypatch):
-    """机械臂重连候选只含上次的口 + interface 1 的臂口，夹爪/未知口永不进入。"""
+def test_candidate_ports_never_fan_out_across_multiple_arm_boards(monkeypatch):
+    """多块臂板同时在场：只认上次的臂口，绝不扇出到另一块板。"""
     w = SdkWorker(arm_factory=lambda port: FakeArm())
-    w._port = "/dev/ttyACM1"
-    monkeypatch.setattr("litetool.ports.find_ports", lambda: [
+    rows = [
         {"device": "/dev/ttyACM0", "_rank": 1, "_role": ""},
         {"device": "/dev/ttyACM1", "_rank": 0, "_role": "arm"},
         {"device": "/dev/ttyACM2", "_rank": 0, "_role": "gripper"},
         {"device": "/dev/ttyACM3", "_rank": 0, "_role": "unknown"},
         {"device": "/dev/ttyACM4", "_rank": 0, "_role": "arm"},
         {"device": "/dev/ttyS0", "_rank": 2, "_role": ""},
-    ])
-    assert w._candidate_ports() == ["/dev/ttyACM1", "/dev/ttyACM4"]
+    ]
+    monkeypatch.setattr("litetool.ports.find_ports", lambda: rows)
+    w._port = "/dev/ttyACM1"
+    assert w._candidate_ports() == ["/dev/ttyACM1"]
+    # 上次的口已不在枚举结果：只重试旧名字，绝不拨向另一块臂板。
+    w._port = "/dev/ttyACM9"
+    assert w._candidate_ports() == ["/dev/ttyACM9"]
+    # 上次的口现在被分类成夹爪口：不得进入机械臂候选；多板时也不猜别的板。
+    w._port = "/dev/ttyACM2"
+    assert w._candidate_ports() == []
+    w._port = None
+    assert w._candidate_ports() == []
 
 
 def test_candidate_ports_without_arm_port_only_keeps_last_port(monkeypatch):
@@ -258,6 +267,21 @@ def test_candidate_ports_do_not_use_unknown_when_gripper_is_also_present(monkeyp
         {"device": "/dev/ttyACM3", "_rank": 0, "_role": "unknown"},
     ])
     assert w._candidate_ports() == ["/dev/ttyACM0"]
+
+
+def test_candidate_ports_drop_a_last_port_now_classified_as_gripper(monkeypatch):
+    """升级/重枚举后同一端口名变成夹爪口：不得再作为机械臂候选。"""
+    w = SdkWorker(arm_factory=lambda port: FakeArm())
+    monkeypatch.setattr("litetool.ports.find_ports", lambda: [
+        {"device": "/dev/ttyACM1", "_rank": 0, "_role": "arm"},
+        {"device": "/dev/ttyACM2", "_rank": 0, "_role": "gripper"},
+    ])
+    w._port = "/dev/ttyACM2"
+    assert w._candidate_ports() == ["/dev/ttyACM1"]
+    monkeypatch.setattr("litetool.ports.find_ports", lambda: [
+        {"device": "/dev/ttyACM2", "_rank": 0, "_role": "gripper"},
+    ])
+    assert w._candidate_ports() == []
 
 
 def test_reconnect_never_dials_gripper_port(monkeypatch):

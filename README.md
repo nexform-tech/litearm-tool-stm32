@@ -15,7 +15,7 @@ is the firmware upgrade page: the STM32 ROM bootloader is a separate USB DFU dev
 (`0483:DF11`), driven directly through pyusb (see [Firmware upgrade](#firmware-upgrade-usb-dfu));
 it is not an application-level command and has no `litearm-python` API.
 
-Requires `litearm-python >= 2.6.0` (adds `usb_interface_number`, used to tell the arm and gripper
+Requires `litearm-python >= 1.8.0` (adds `usb_interface_number`, used to tell the arm and gripper
 CDC ports apart on firmware ≥ 1.17.0; 2.4.0 added the 1.12.3 fault-detail-on-demand query).
 
 ## Architecture
@@ -91,7 +91,7 @@ desktop with an English terminal still starts in Chinese. `config.yaml`'s
 
 ## Coverage: SDK public surface → UI entry
 
-Every public method of `litearm-python` v2.6.0+ has an entry point (`tests/test_sdk_hook.py`
+Every public method of `litearm-python` v1.8.0+ has an entry point (`tests/test_sdk_hook.py`
 watches whether the SDK side of this table still exists; `tests/test_pages_sdk.py` watches
 whether the UI is actually wired to it).
 
@@ -233,7 +233,7 @@ from upstream `dfu-flash` and must not be rewritten here).
 ## Usage
 
 ```bash
-pip install -e ../litearm-python     # interaction layer (>= 2.6.0)
+pip install -e ../litearm-python     # interaction layer (>= 1.8.0)
 pip install -r requirements.txt
 python3 main.py                       # a normal user is enough if the port is in the dialout group
 python3 main.py --fake                # no hardware: SDK fake transport, auto-connects
@@ -347,7 +347,7 @@ that floor.
 
 **Compatibility gate for dual-CDC firmware (≥ 1.17.0).** Firmware 1.17.0 exposes two CDC ports
 with the same VID:PID (arm interface 1 / gripper interface 3). This tool requires
-`litearm-python >= 2.6.0` (USB interface discovery) and, for gripper support,
+`litearm-python >= 1.8.0` (USB interface discovery) and, for gripper support,
 `litegrip-python[serial] >= 1.4.0` (slcan serial transport); the gripper serial port itself needs
 firmware ≥ 1.17.0. Other host packages that select the board by VID:PID — `litearm-cpp`,
 `litearm-studio`, `litearm-ros2`, the vendored SDK in `litearm-teleop-isomorphic`, and
@@ -356,9 +356,10 @@ explicit port, or stay on firmware < 1.17.0; otherwise they can auto-select the 
 as the arm. Release notes for this tool must list these minimum versions.
 
 **Release prerequisites (external, in order).** Before this repository's CI/release pins and bundle
-builds can run: (1) publish `litearm-python` 2.6.0 (tag `v2.6.0`, providing
-`usb_interface_number`; the SDK manifest must be bumped to 2.6.0 by its semantic-release job);
-(2) publish `litegrip-python` 1.4.0 (slcan serial transport; PyPI currently ends at 1.3.1).
+builds can run: (1) publish `litearm-python` 1.8.0 (tag `v1.8.0`, providing
+`usb_interface_number`; the tag is the version source, the committed manifest is 1.8.0, and the
+SDK release workflow rewrites the version at publish time); (2) publish `litegrip-python` 1.4.0
+(slcan serial transport; the latest PyPI release does not include it yet).
 `requirements-gripper.txt` stays pinned at `>=1.4.0`; the Linux and Windows build scripts install
 it and fail with a clear message if 1.4.0 is unavailable.
 
@@ -431,7 +432,7 @@ pages no longer create their own threads; everything is `submit`ted to the owner
 ## Tests
 
 ```bash
-python3 -m pytest          # 780 passed, 13 skipped (all offline, no hardware required)
+python3 -m pytest          # 826 passed, 13 skipped (all offline, no hardware required)
 ```
 
 | File | What it guards |
@@ -613,7 +614,7 @@ YAML, and the UI). Values follow firmware `params.c` and `flash_store.c apply_lo
   the same FDCAN1 bus as the gs_usb `can0` entry, with a single-owner gate (only one entry active
   at a time). The arm CDC (interfaces 1/2) and gs_usb (interface 0) are unchanged, but the device
   now exposes two ports with VID:PID `1d50:606f`; arm auto-discovery must pick USB interface 1.
-  This tool needs `litearm-python >= 2.6.0` for that (`usb_interface_number`) and
+  This tool needs `litearm-python >= 1.8.0` for that (`usb_interface_number`) and
   `litegrip-python[serial] >= 1.4.0` for the gripper serial transport. Other host packages must
   sync (or be given an explicit port / stay on older firmware) — see the compatibility gate above.
   On old firmware the tool keeps working and the Gripper page falls back to Linux `can0`.

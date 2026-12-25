@@ -12,7 +12,7 @@ LiteArm 运控固件（`litearm-stm32`，STM32H723）的桌面上位机工具。
 **唯一的例外**是固件升级页：STM32 ROM bootloader 是另一个 USB DFU 设备（`0483:DF11`），
 由 pyusb 直接驱动（见 [固件升级](#固件升级usb-dfu)）—— 它不是应用层命令，SDK 里也没有对应 API。
 
-要求 `litearm-python >= 2.6.0`（新增 `usb_interface_number`，用于在固件 ≥ 1.17.0 上区分机械臂与
+要求 `litearm-python >= 1.8.0`（新增 `usb_interface_number`，用于在固件 ≥ 1.17.0 上区分机械臂与
 夹爪 CDC 口；2.4.0 起支持固件 1.12.3 的故障详情按需查询）。
 
 ## 架构
@@ -80,7 +80,7 @@ GUI 主线程 ──submit(fn)──▶ 任务队列 ──▶ SdkWorker 线程 
 
 ## 覆盖：SDK 公开面 → UI 入口
 
-`litearm-python` v2.6.0+ 的公开方法逐条对应（`tests/test_sdk_hook.py` 会盯住这张表的
+`litearm-python` v1.8.0+ 的公开方法逐条对应（`tests/test_sdk_hook.py` 会盯住这张表的
 SDK 侧是否还在；`tests/test_pages_sdk.py` 会盯住 UI 是否真的接到）。
 
 | SDK | UI 入口 |
@@ -196,7 +196,7 @@ SDK 侧是否还在；`tests/test_pages_sdk.py` 会盯住 UI 是否真的接到�
 ## 使用
 
 ```bash
-pip install -e ../litearm-python     # 交互层依赖（>= 2.6.0）
+pip install -e ../litearm-python     # 交互层依赖（>= 1.8.0）
 pip install -r requirements.txt
 python3 main.py                       # 普通用户即可（串口在 dialout 组则无需 root）
 python3 main.py --fake                # 无硬件演示：SDK 假传输，自动接上假设备
@@ -293,7 +293,7 @@ Mesa 软件渲染：帧率低一些，但不需要桌面 OpenGL 驱动。
 22.04 上构建，glibc 下限 2.35，`.deb` 里声明了这个下限。
 
 **双 CDC 固件（≥ 1.17.0）兼容门禁。** 固件 1.17.0 同一 VID:PID 下暴露两个 CDC 口（机械臂
-interface 1 / 夹爪 interface 3）。本工具要求 `litearm-python >= 2.6.0`（USB 接口号识别）；
+interface 1 / 夹爪 interface 3）。本工具要求 `litearm-python >= 1.8.0`（USB 接口号识别）；
 夹爪支持要求 `litegrip-python[serial] >= 1.4.0`（slcan 串口 transport），夹爪串口本身需要
 固件 ≥ 1.17.0。其它按 VID:PID 自动选口的包 —— `litearm-cpp`、`litearm-studio`、
 `litearm-ros2`、`litearm-teleop-isomorphic` 内嵌 SDK、以及 `pylitearm_stm32`（固件仓 `tools/`
@@ -301,9 +301,10 @@ interface 1 / 夹爪 interface 3）。本工具要求 `litearm-python >= 2.6.0`�
 当成机械臂口。本工具的发布说明必须列出这些最低版本。
 
 **发布前提（外部依赖，按顺序）。** 本仓库的 CI/release 固定版本与打包构建可以运行之前：
-(1) 先发布 `litearm-python` 2.6.0（tag `v2.6.0`，提供 `usb_interface_number`；SDK 清单版本
-由它的 semantic-release 任务提升到 2.6.0）；(2) 发布 `litegrip-python` 1.4.0（slcan 串口
-transport；PyPI 目前最新是 1.3.1）。`requirements-gripper.txt` 保持 `>=1.4.0` 不变；
+(1) 先发布 `litearm-python` 1.8.0（tag `v1.8.0`，提供 `usb_interface_number`；版本来源是
+tag，仓库里提交的清单已是 1.8.0，SDK 发布工作流在 publish 时改写版本号）；(2) 发布
+`litegrip-python` 1.4.0（slcan 串口 transport；PyPI 最新版尚不含它）。`requirements-gripper.txt`
+保持 `>=1.4.0` 不变；
 Linux 与 Windows 打包脚本都会安装它，1.4.0 不可用时会明确报错退出。
 
 ## 代码组织
@@ -374,7 +375,7 @@ tests/                  离线测试（无硬件可跑）
 ## 测试
 
 ```bash
-python3 -m pytest          # 780 passed, 13 skipped（全部离线，无需硬件）
+python3 -m pytest          # 826 passed, 13 skipped（全部离线，无需硬件）
 ```
 
 | 文件 | 盯什么 |
@@ -546,7 +547,7 @@ python3 -m pytest          # 780 passed, 13 skipped（全部离线，无需硬�
 - **1.17.0（2026-12-25）**：新增第二组 CDC（interface 3/4），在同一路 FDCAN1 总线上说标准
   slcan，与 gs_usb `can0` 入口并列，由固件单 owner 门控（同一时刻只能一个入口活动）。机械臂
   CDC（interface 1/2）与 gs_usb（interface 0）不变，但设备现在有两个 VID:PID `1d50:606f`
-  的端口，机械臂自动发现必须只选 USB interface 1。本工具为此需要 `litearm-python >= 2.6.0`
+  的端口，机械臂自动发现必须只选 USB interface 1。本工具为此需要 `litearm-python >= 1.8.0`
   （`usb_interface_number`），夹爪串口 transport 需要 `litegrip-python[serial] >= 1.4.0`。
   其它上位机包必须同步（或显式指定端口 / 留在旧固件）—— 见上方兼容门禁。旧固件上本工具
   仍可用，夹爪页回退到 Linux `can0`。

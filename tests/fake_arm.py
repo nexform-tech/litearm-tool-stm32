@@ -513,8 +513,8 @@ class FakeArm:
         self._maybe_raise()
         self.ff_scalar[(9, 0)] = float(mask)
 
-    def save_params(self):
-        self.calls.append(("save_params", None))
+    def save_params(self, timeout=6.0):
+        self.calls.append(("save_params", timeout))
         self._maybe_raise()
 
     # ---- 零重力 ----

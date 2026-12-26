@@ -130,6 +130,7 @@ class FirmwarePage(QWidget):
         self._log_cb: Callable[[str], None] = lambda _m: None
         self._upgrading_cb: Callable[[bool], None] = lambda _b: None
         self._confirm_cb: Callable[[bool], bool] = self._confirm_dialog
+        self._pre_upgrade_cb: Optional[Callable[[], tuple]] = None
         self._reconnect_override: Optional[Callable[[str], tuple]] = None
         self._reconnect_event = threading.Event()
         self._reconnect_result: Optional[tuple] = None
@@ -154,6 +155,10 @@ class FirmwarePage(QWidget):
     def set_upgrading_cb(self, fn: Callable[[bool], None]) -> None:
         """升级开始/结束 → 主窗口锁/解锁顶栏与运动入口。"""
         self._upgrading_cb = fn
+
+    def set_pre_upgrade_cb(self, fn: Callable[[], tuple]) -> None:
+        """Run on the GUI thread before entering DFU; returns (ok, error)."""
+        self._pre_upgrade_cb = fn
 
     def set_engine(self, engine_module: Any) -> None:
         """测试注入 `litetool.dfu.fake.FakeEngine`；生产用默认的真引擎。"""
@@ -508,6 +513,8 @@ class FirmwarePage(QWidget):
         self.safety_lbl.setText(i18n.tr(
             "• {disarm}\n"
             "• 升级期间无法急停 —— 设备在 bootloader 里，应用已停摆\n"
+            "• 已连接的夹爪会在进入 bootloader 前被停止并断开（FDCAN1 停止），"
+            "请先松开夹持物并确认安全\n"
             "• 许可证与出厂标定所在的扇区不会被触碰；镜像若覆盖该区会被直接拒绝",
             disarm=disarm))
 
@@ -561,6 +568,14 @@ class FirmwarePage(QWidget):
             return
         if not self._confirm_cb(from_dfu):
             return
+        if not from_dfu and self._pre_upgrade_cb is not None:
+            try:
+                ok, reason = self._pre_upgrade_cb()
+            except Exception as e:  # noqa: BLE001 - fail closed
+                ok, reason = False, str(e)
+            if not ok:
+                self._show_result_text(reason, error=True)
+                return
         self._start_now(from_dfu)
 
     def _start_now(self, from_dfu: bool):

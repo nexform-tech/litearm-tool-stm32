@@ -82,7 +82,8 @@ class SettingsPage(QWidget):
 
     def retranslate_labels(self) -> None:
         """只重写"跟随系统"这一项 —— 另外两项是语言自称，不翻。"""
-        auto = i18n.tr("跟随系统") + f"（{i18n.LANGUAGE_NAMES[self._default_language]}）"
+        auto = i18n.tr("跟随系统（{name}）",
+                       name=i18n.LANGUAGE_NAMES[self._default_language])
         if self.combo.count():
             self.combo.setItemText(0, auto)
 
@@ -90,8 +91,8 @@ class SettingsPage(QWidget):
         return self._default_language
 
     def _update_state(self) -> None:
-        effective = i18n.resolve_language(self._preference,
-                                          ui_languages=[self._default_language])
+        effective = (i18n.normalize_language(self._preference)
+                     or self._default_language)
         self.state_lbl.setText(i18n.tr(
             "当前界面语言：{name}（{code}）",
             name=i18n.LANGUAGE_NAMES.get(effective, effective), code=effective))

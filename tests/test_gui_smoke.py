@@ -231,17 +231,89 @@ def test_upgrading_locks_connect_and_unlock():
     w.close()
 
 
-def test_upgrade_candidates_prefer_the_hint_then_our_cdc(monkeypatch):
-    """端口名重枚举后会变 —— 上次的口是提示，板载 CDC 才是"找回来"的依据。"""
+def test_upgrade_candidates_prefer_the_hint_then_our_arm_cdc(monkeypatch):
+    """旧端口名消失时只重试旧端口；没有提示时才用唯一臂口。"""
     w = _win()
-    rows = [{"device": "/dev/ttyACM0", "_ours": False},
-            {"device": "/dev/ttyACM1", "_ours": True},
-            {"device": "/dev/ttyACM2", "_ours": True}]
+    rows = [{"device": "/dev/ttyACM0", "_ours": False, "_role": ""},
+            {"device": "/dev/ttyACM1", "_ours": True, "_role": "arm"},
+            {"device": "/dev/ttyACM2", "_ours": True, "_role": "gripper"},
+            {"device": "/dev/ttyACM4", "_ours": True, "_role": "unknown"}]
     monkeypatch.setattr("litetool.gui.main_window.ports_mod.find_ports",
                         lambda: rows)
-    assert w._upgrade_candidates("/dev/ttyACM9") == [
-        "/dev/ttyACM9", "/dev/ttyACM1", "/dev/ttyACM2"]
-    assert w._upgrade_candidates(None) == ["/dev/ttyACM1", "/dev/ttyACM2"]
+    assert w._upgrade_candidates("/dev/ttyACM9") == ["/dev/ttyACM9"]
+    assert w._upgrade_candidates(None) == ["/dev/ttyACM1"]
+    # 上一次的口现在被分类成夹爪口：不得再进入机械臂候选，也不猜别的口。
+    assert w._upgrade_candidates("/dev/ttyACM2") == []
+    w.close()
+
+
+def test_upgrade_candidates_never_fan_out_across_multiple_arm_boards(monkeypatch):
+    """多块臂板同时在场：绝不从上次的口静默跳到另一块板。"""
+    w = _win()
+    rows = [{"device": "/dev/ttyACM1", "_ours": True, "_role": "arm"},
+            {"device": "/dev/ttyACM2", "_ours": True, "_role": "gripper"},
+            {"device": "/dev/ttyACM3", "_ours": True, "_role": "arm"}]
+    monkeypatch.setattr("litetool.gui.main_window.ports_mod.find_ports",
+                        lambda: rows)
+    assert w._upgrade_candidates("/dev/ttyACM9") == ["/dev/ttyACM9"]
+    assert w._upgrade_candidates("/dev/ttyACM1") == ["/dev/ttyACM1"]
+    assert w._upgrade_candidates("/dev/ttyACM2") == []
+    assert w._upgrade_candidates(None) == []
+    w.close()
+
+
+def test_upgrading_disables_the_gripper_page_controls():
+    w = _win()
+    try:
+        page = w.pages["gripper"]
+        assert page.btn_conn.isEnabled() == page.available
+        w._set_upgrading(True)
+        assert not page.btn_conn.isEnabled()
+        assert not page.btn_stop.isEnabled()
+        w._set_upgrading(False)
+        assert page.btn_conn.isEnabled() == page.available
+    finally:
+        w.close()
+
+
+def test_upgrade_reconnect_refreshes_gripper_channels(monkeypatch):
+    w = _win()
+    try:
+        page = w.pages["gripper"]
+        refreshed = []
+        monkeypatch.setattr(page, "refresh_channels",
+                            lambda: refreshed.append(1))
+        monkeypatch.setattr(w, "_upgrade_candidates",
+                            lambda hint: ["/dev/ttyACM1"])
+        monkeypatch.setattr(w.worker, "open", lambda port: None)
+        w.worker._firmware = "Litearm1.17.0"
+        w._reconnect_after_upgrade("/dev/ttyACM0")
+        assert refreshed == [1]
+    finally:
+        w.close()
+
+
+def test_nav_list_exposes_public_item_and_tooltip_api():
+    w = _win()
+    try:
+        item = w.nav.item("gripper")
+        assert item is not None
+        assert item.data(0, 0x0100) == "gripper"
+        w.nav.set_tooltip("gripper", "custom tip")
+        assert item.toolTip(0) == "custom tip"
+    finally:
+        w.close()
+
+
+def test_upgrade_candidates_fall_back_to_a_lone_unknown_board_port(monkeypatch):
+    """无提示时唯一未知板口沿用单口兼容；有旧提示时只重试旧端口名。"""
+    w = _win()
+    rows = [{"device": "/dev/ttyACM0", "_ours": False, "_role": ""},
+            {"device": "/dev/ttyACM2", "_ours": True, "_role": "unknown"}]
+    monkeypatch.setattr("litetool.gui.main_window.ports_mod.find_ports",
+                        lambda: rows)
+    assert w._upgrade_candidates(None) == ["/dev/ttyACM2"]
+    assert w._upgrade_candidates("/dev/ttyACM9") == ["/dev/ttyACM9"]
     w.close()
 
 

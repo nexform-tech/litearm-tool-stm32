@@ -215,3 +215,19 @@ def test_probe_raises_when_readback_is_not_implemented():
         del arm.ff_vec[item]
     with pytest.raises(OSError, match="不支持参数读回"):
         PIO._probe_vec(arm)
+
+
+def test_err_text_0x25_0x06_is_slcan_not_drop_hold():
+    """0x25/0x06 是夹爪串口占用，不能按通用 0x06 显示成"锁存须 reset"."""
+    from litetool import i18n
+
+    try:
+        zh = PIO.err_text(0x06, cmd=0x25)
+        assert "夹爪" in zh and "SLCAN" in zh
+        assert "锁存" not in zh and "reset" not in zh.lower()
+        i18n.set_language("en")
+        en = PIO.err_text(0x06, cmd=0x25)
+        assert "gripper" in en.lower() and "SLCAN" in en
+        assert "latched" not in en.lower() and "reset" not in en.lower()
+    finally:
+        i18n.set_language("zh")

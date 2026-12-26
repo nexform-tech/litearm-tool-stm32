@@ -24,7 +24,6 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="${OUT:-$ROOT/packaging/out}"
-BUILD_VENV="${BUILD_VENV:-/tmp/litearm-tool-build-venv}"
 PYTHON="${PYTHON:-python3}"
 SDK_SRC="${PYLITEARM_STM32:-$ROOT/../litearm-python}"
 PKG_NAME="litearm-tool-stm32"
@@ -35,13 +34,16 @@ VERSION="${VERSION#v}"
 ARCH="$(uname -m)"
 BUNDLE="$PKG_NAME-$VERSION-linux-$ARCH"
 
+"$PYTHON" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' || {
+  echo "✗ 需要 Python >= 3.10（当前: $("$PYTHON" -V 2>&1)）"; exit 1; }
+
 say() { printf '\n\033[1m== %s ==\033[0m\n' "$*"; }
 
 say "环境"
 echo "仓库      : $ROOT"
 echo "版本      : $VERSION"
 echo "SDK 源码  : $SDK_SRC"
-echo "构建 venv : $BUILD_VENV"
+echo "构建 venv : ${BUILD_VENV:-<temporary>}"
 echo "解释器    : $($PYTHON -c 'import sys; print(sys.version.split()[0], sys.executable)')"
 
 [ -f "$SDK_SRC/pyproject.toml" ] || {
@@ -49,25 +51,48 @@ echo "解释器    : $($PYTHON -c 'import sys; print(sys.version.split()[0], sys
 
 say "1/6 备好干净 venv"
 mkdir -p "$OUT"
-if [ ! -x "$BUILD_VENV/bin/python" ]; then
+if [ -z "${BUILD_VENV:-}" ]; then
+  BUILD_VENV="$(mktemp -d "${TMPDIR:-/tmp}/litearm-tool-build.XXXXXX")" || {
+    echo "✗ 无法创建临时构建目录"; exit 1; }
+  trap 'rm -rf "$BUILD_VENV"' EXIT
+else
+  if [ -L "$BUILD_VENV" ] || { [ -e "$BUILD_VENV" ] && [ ! -O "$BUILD_VENV" ]; }; then
+    echo "✗ BUILD_VENV 必须是当前用户拥有的普通目录且不是符号链接: $BUILD_VENV"
+    exit 1
+  fi
   rm -rf "$BUILD_VENV"
-  "$PYTHON" -m venv "$BUILD_VENV" || {
-    echo "✗ 建 venv 失败。Ubuntu 系统 python 需先装 python3-venv:"
-    echo "    sudo apt install python3-venv"; exit 1; }
 fi
+"$PYTHON" -m venv "$BUILD_VENV" || {
+  echo "✗ 建 venv 失败。Ubuntu 系统 python 需先装 python3-venv:"
+  echo "    sudo apt install python3-venv"; exit 1; }
 VPY="$BUILD_VENV/bin/python"
 
-say "2/6 装 SDK (非可编辑) + 运行期依赖 + PyInstaller"
+say "2/6 装 SDK (非可编辑) + 运行期依赖 + 夹爪依赖 + PyInstaller"
 "$VPY" -m pip install -q --upgrade pip
 "$VPY" -m pip install -q "$SDK_SRC"
-"$VPY" -m pip install -q "PyQt5>=5.15" "pyqtgraph>=0.13" "PyOpenGL>=3.1" \
-                           "numpy>=1.21" "PyYAML>=6.0" "pyserial>=3.5" \
-                           "pyusb>=1.2" "libusb-package>=1.0" pyinstaller
+# 安装即断言：SDK 缺少接口号 helper（<1.8.0）时立刻给出可读原因，而不是
+# 等到后面冻结/启动才抛裸 ImportError。
+if ! "$VPY" -c "from litearm.transport import usb_interface_number" 2>/dev/null; then
+  echo "✗ 安装的 litearm-python 缺少 usb_interface_number（需要 >=1.8.0）。"
+  echo "  SDK 源码：$SDK_SRC；请更新到含 USB 接口号识别的 litearm-python ≥1.8.0。"
+  exit 1
+fi
+"$VPY" -m pip install -q -r "$ROOT/requirements.txt" pyinstaller
+# 夹爪：与 Windows 包一致，装 requirements-gripper.txt（litegrip-python[serial]
+# + pyserial），PyInstaller 通过 collect_all("litegrip") 收进产物。
+# 发布前提：PyPI 上必须有 litegrip-python>=1.4.0（slcan 串口 transport）。
+if ! "$VPY" -m pip install -q -r "$ROOT/requirements-gripper.txt"; then
+  echo "✗ 夹爪依赖安装失败（需要 Python >= 3.10 与 PyPI 上的 litegrip-python[serial]>=1.4.0）"
+  echo "  发布顺序：先发布 litegrip-python 1.4.0 与 litearm-python 1.8.0，再打本包。"
+  echo "  当前解释器: $("$VPY" -V 2>&1)"
+  exit 1
+fi
 "$VPY" - <<'PY'
 import sys
-import PyQt5.QtCore as c, pyqtgraph, numpy, yaml, serial, litearm as s
+import PyQt5.QtCore as c, pyqtgraph, numpy, yaml, serial, litegrip, litearm as s
 print(f"  Python {sys.version.split()[0]} | PyQt5 {c.QT_VERSION_STR} | "
       f"pyqtgraph {pyqtgraph.__version__} | numpy {numpy.__version__} | "
+      f"litegrip {getattr(litegrip, '__version__', '?')} | "
       f"SDK {getattr(s, '__version__', '?')}")
 PY
 
@@ -78,6 +103,9 @@ say "3/6 在构建环境里跑全量测试 (证明这个环境是完备的, 再�
 
 say "4/6 PyInstaller 构建 (onedir)"
 rm -rf "$OUT/dist" "$OUT/build"
+VERSION_FILE="$OUT/build_version.txt"
+printf '%s\n' "$VERSION" > "$VERSION_FILE"
+export LITEARM_BUILD_VERSION_FILE="$VERSION_FILE"
 "$VPY" -m PyInstaller --clean --noconfirm \
       --distpath "$OUT/dist" --workpath "$OUT/build" \
       "$ROOT/packaging/litearm-tool.spec" >"$OUT/pyinstaller.log" 2>&1 || {
@@ -95,6 +123,8 @@ for d in presets templates docs; do
   [ -d "$ROOT/$d" ] && cp -a "$ROOT/$d" "$STAGE/"
 done
 cp "$ROOT/packaging/README-运行说明.md" "$STAGE/" 2>/dev/null || true
+[ -f "$ROOT/LICENSE" ] && cp "$ROOT/LICENSE" "$STAGE/"
+[ -f "$ROOT/THIRD_PARTY_NOTICES.md" ] && cp "$ROOT/THIRD_PARTY_NOTICES.md" "$STAGE/"
 
 say "6/6 打包 tar.gz"
 TAR="$OUT/$BUNDLE.tar.gz"

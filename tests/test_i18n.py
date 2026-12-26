@@ -245,3 +245,24 @@ def test_task_result_uses_english_error_codes_and_titles():
         assert not _CJK.search(text)
     finally:
         i18n.set_language("zh")
+
+
+def test_gripper_channel_labels_and_nav_are_platform_neutral():
+    """夹爪已支持串口（全平台）；旧的"仅 Linux"串必须清掉，新标签中英同步。"""
+    for dead in ("夹爪（仅 Linux）",
+                 "LiteGrip（仅 Linux）：连接/使能/开合/抓取/标定",
+                 "LiteGrip 仅支持 Linux（SocketCAN）"):
+        assert dead not in _EN
+    try:
+        i18n.set_language("en")
+        assert i18n.tr("夹爪串口（{device}）", device="COM5") == \
+            "Gripper serial (COM5)"
+        assert i18n.tr("CAN 接口（{name}）", name="can0") == \
+            "CAN interface (can0)"
+        assert i18n.tr("夹爪（不可用）") == "Gripper (unavailable)"
+        assert i18n.tr("LiteGrip 不可用：{why}", why="e") == \
+            "LiteGrip unavailable: e"
+        assert i18n.tr("LiteGrip：连接/使能/开合/抓取/标定") == \
+            "LiteGrip: connect/enable/open-close/grasp/calibration"
+    finally:
+        i18n.set_language("zh")

@@ -322,6 +322,16 @@ class NavList(QTreeWidget):
         if item is not None:
             self.setCurrentItem(item)
 
+    def item(self, key: str):
+        """按页面 key 取导航项（公开 API，外部不要碰 `_items`）。"""
+        return self._items.get(key)
+
+    def set_tooltip(self, key: str, text: str) -> None:
+        """按页面 key 设置 tooltip（公开 API）。"""
+        item = self._items.get(key)
+        if item is not None:
+            item.setToolTip(0, text)
+
 
 class LogPanel(QPlainTextEdit):
     """带时间戳的日志面板；append_line 在 GUI 主线程调用（经信号桥转达）。"""

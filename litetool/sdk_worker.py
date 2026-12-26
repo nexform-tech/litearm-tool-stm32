@@ -56,10 +56,15 @@ class _RunToken:
     set 状态，且 `token is not self._token` 让它无法再碰共享状态。
     """
 
-    __slots__ = ("stop",)
+    __slots__ = ("stop", "busy", "tasks")
 
     def __init__(self) -> None:
         self.stop = threading.Event()
+        # Busy flag and task queue belong to this session generation, so an
+        # old session's completion cannot clear a new session's busy state or
+        # leave queued commands for the next connection to execute.
+        self.busy = threading.Event()
+        self.tasks: "queue.Queue[tuple]" = queue.Queue()
 
 
 class StateHookMissing(RuntimeError):
@@ -208,8 +213,6 @@ class SdkWorker:
         #: 当前世代。`_stop` 是它的只读兼容入口（测试模拟"关闭中"）。
         self._token = _RunToken()
         self._gen_lock = threading.Lock()
-        self._tasks: "queue.Queue[tuple]" = queue.Queue()
-        self._busy = threading.Event()
         self._lock = threading.Lock()
         self._state: Any = None
         self._last_pushed = None
@@ -275,6 +278,11 @@ class SdkWorker:
             token = self._token
             token.stop.set()
             th, self._thread = self._thread, None
+        if token is not None:
+            # Queued commands belong to the old session; never let the next
+            # connection/upgrade execute them.  Deliver failure callbacks so
+            # the page's busy state can clear.
+            self.drop_pending(i18n.tr("已断开"), token=token)
         if th is not None and th.is_alive():
             th.join(timeout=self._close_join_s)
             if th.is_alive():
@@ -311,7 +319,9 @@ class SdkWorker:
 
     @property
     def busy(self) -> bool:
-        return self._busy.is_set()
+        with self._gen_lock:
+            token = self._token
+            return bool(token is not None and token.busy.is_set())
 
     @property
     def firmware(self) -> str:
@@ -358,12 +368,15 @@ class SdkWorker:
     def submit(self, name: str, fn: Callable[[Any], Any],
                on_done: Optional[Callable[[TaskResult], None]] = None) -> None:
         """把 `fn(arm)` 排进所有者线程执行。`fn` 里可以放任意阻塞的 SDK 调用。"""
-        if self._arm is None:
+        with self._gen_lock:
+            token = self._token
+            connected = token is not None and self._arm is not None
+            if connected:
+                token.tasks.put((name, fn, on_done))
+        if not connected:
             res = TaskResult(name, False,
                              error=pa.NotConnectedError(i18n.tr("未连接")))
             (on_done or self._on_task)(res)
-            return
-        self._tasks.put((name, fn, on_done))
 
     def emergency_now(self) -> tuple:
         """**插队**急停：GUI 线程直接写帧，不排队、不等 ACK。
@@ -445,7 +458,8 @@ class SdkWorker:
             return str(e)
         return None
 
-    def drop_pending(self, reason: str = "") -> int:
+    def drop_pending(self, reason: str = "",
+                     token: Optional[_RunToken] = None) -> int:
         """丢掉尚未开始执行的任务，返回丢弃条数。
 
         急停之后不该再执行任何排队中的动作 —— 用户按急停的语义就是"停下"。
@@ -458,10 +472,15 @@ class SdkWorker:
         参数页按钮全灰, 而用户按急停恰恰是最需要界面还能用的时候。
         """
         reason = reason or i18n.tr("急停")
+        if token is None:
+            with self._gen_lock:
+                token = self._token
+        if token is None:
+            return 0
         n = 0
         while True:
             try:
-                name, _fn, on_done = self._tasks.get_nowait()
+                name, _fn, on_done = token.tasks.get_nowait()
             except queue.Empty:
                 return n
             n += 1
@@ -489,7 +508,7 @@ class SdkWorker:
                     return
                 silent_since = None
                 continue
-            item = self._take()
+            item = self._take(token)
             if item is not None:
                 self._run(*item, token=token)
                 silent_since = None
@@ -524,27 +543,19 @@ class SdkWorker:
                 silent_since = None
 
     def _candidate_ports(self) -> list:
-        """重连候选：**上次成功的口优先**，然后按 `ports.find_ports()` 的顺序。
+        """重连候选：有上次端口时只重试旧名（绝不自动换板）；无上次端口时仅唯一臂候选。
 
-        跳过没有 USB VID/PID 的内核占位节点（Windows 的幽灵 COM60–COM67、
-        Linux 的 ttyS0..31）：它们不是 USB 设备，拨一次只会白等一个写超时，
-        期间还挡住了真正可用的口。
+        只认臂口（board CDC interface 1；唯一板载口且接口号未知时沿用 SDK 的
+        单口兼容回退）：夹爪口（interface 3）、其它 USB 串口以及系统占位节点
+        都不试，否则断线重连可能拨到夹爪口，或对着幽灵 COM 口白等一个写超时。
+        多块臂板同时在枚举结果里时不扇出到别的板 —— 见 `ports.arm_reconnect_devices`。
         """
-        out = []
-        if self._port:
-            out.append(self._port)
         try:
             from litetool import ports as ports_mod
-            for row in ports_mod.find_ports():
-                dev = row.get("device")
-                if not dev or dev in out:
-                    continue
-                if row.get("_rank") == 2:      # 系统串口占位节点，不是 USB 设备
-                    continue
-                out.append(dev)
+            return ports_mod.arm_reconnect_devices(prefer=self._port)
         except Exception as e:  # noqa: BLE001 - 枚举失败仍可试上次的口
             self._log(i18n.tr("[WARN] 重连时串口枚举失败: {err}", err=e))
-        return out
+            return [self._port] if self._port else []
 
     def _reconnect(self, token: _RunToken) -> bool:
         """按退避重拨，直到成功或这一代的令牌置位。返回是否已恢复在线。"""
@@ -619,25 +630,54 @@ class SdkWorker:
                 return False
         return False
 
-    def _take(self):
-        try:
-            return self._tasks.get_nowait()
-        except queue.Empty:
-            return None
+    def _take(self, token: Optional[_RunToken] = None):
+        with self._gen_lock:
+            token = token or self._token
+            if (token is None or token is not self._token
+                    or token.stop.is_set()):
+                return None
+            try:
+                return token.tasks.get_nowait()
+            except queue.Empty:
+                return None
 
     def _run(self, name: str, fn, on_done, token: Optional[_RunToken] = None) -> None:
-        self._busy.set()
+        with self._gen_lock:
+            token = token or self._token
+            if token is None:
+                return
+            arm = self._arm
+            active = (token is self._token and not token.stop.is_set()
+                      and arm is not None)
+            if active:
+                token.busy.set()
+        if not active:
+            res = TaskResult(name, False,
+                             error=RuntimeError(i18n.tr("已断开")))
+            # If this generation is still current (close without reopen),
+            # deliver the failure so the caller's busy state clears; if a new
+            # session replaced it, stay silent.
+            with self._gen_lock:
+                current = token is self._token
+            if current:
+                try:
+                    (on_done or self._on_task)(res)
+                except Exception:  # noqa: BLE001
+                    pass
+            return
         try:
-            value = fn(self._arm)
+            value = fn(arm)
             res = TaskResult(name, True, value=value)
         except BaseException as e:  # noqa: BLE001 - 用户代码里的任何异常都要报给 GUI
             res = TaskResult(name, False, error=e)
         finally:
-            self._busy.clear()
-        # [2026-09-14] **回调必达是本类的契约** —— 原实现在 `_stop` 已置位时直接
-        # `return`, 于是"断开/关闭时正在跑的那一条"永远等不到回调, 发起方的忙态
-        # 卡死。改成照常投递 (只是把 ok 标成 False 并附上原因)。
-        token = token or self._token
+            token.busy.clear()
+        with self._gen_lock:
+            current = token is self._token
+        if not current:
+            # Old generation finished after reopen: never let its result clear
+            # or overwrite the new session's UI state.
+            return
         if token.stop.is_set() and res.ok:
             res = TaskResult(name, False, error=RuntimeError(i18n.tr("已断开")))
         try:
@@ -659,7 +699,8 @@ class SdkWorker:
             arm, self._arm = self._arm, None
             was_online = self._online
             self._online = False
-        self._busy.clear()
+        if token is not None:
+            token.busy.clear()
         # 丢弃快照：链路已死还把最后一帧当实时数据回显，会让人以为臂还在那里。
         # 清掉之后 GUI 的 20Hz tick 拿到 None，状态条/表格如实显示"—"。
         with self._lock:
@@ -675,7 +716,7 @@ class SdkWorker:
             # 关旧句柄期间用户已经手动 open()：不要把新会话排队的命令丢掉，
             # 也不要再发一条过期的"离线"（它会把顶栏从"已连接"拉回去）。
             return
-        dropped = self.drop_pending(i18n.tr("断线"))
+        dropped = self.drop_pending(i18n.tr("断线"), token=token)
         if not was_online and arm is None:
             return
         self._log(i18n.tr("[ERR] 离线: {why}", why=why))

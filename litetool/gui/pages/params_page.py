@@ -113,8 +113,8 @@ class ParamsPage(QWidget):
             self.btn_import_hyy,
             "解析 HYY/SE1 控制器辨识出的 DeviceConfig.yaml, 把参数 + 动力学模型\n"
             "写进固件 (无需重新编译固件)。\n"
-            "映射: 摩擦三元组 / 软限位(与 URDF 硬限位取交集) / tau_max / 重力向量\n"
-            "      + 模型段 (m/com/I/jm)。\n"
+            "只映射: 摩擦三元组 + 模型段 (m/com/I/jm)。\n"
+            "不映射: 软限位 smin/smax、torque_max、重力向量 (保持设备当前值)。\n"
             "需先 [刷新当前] 建立基线 (未映射字段从基线取)。")
         self.btn_import_hyy.clicked.connect(self._on_import_hyy)
         self.btn_revert_model = TrButton("回退模型")
@@ -496,12 +496,23 @@ class ParamsPage(QWidget):
                      lambda res: self._unpack(res, what, sig))
 
     def _unpack(self, res, what, sig):
+        pair = sig in (self._sig_saved, self._sig_factory_done)
         if res is None or not res.ok:
-            self._log(i18n.tr("[ERR] 调参[{what}] 失败: {err}", what=what,
-                              err=res.error if res is not None else i18n.tr("未执行")))
-            sig.emit(None)
+            err = res.error if res is not None else i18n.tr("未执行")
+            self._log(i18n.tr("[ERR] 调参[{what}] 失败: {err}", what=what, err=err))
+            if pair:
+                sig.emit(False, i18n.tr("失败: {err}", err=err))
+            else:
+                sig.emit(None)
             return
-        sig.emit(res.value)
+        value = res.value
+        if pair:
+            if isinstance(value, tuple) and len(value) == 2:
+                sig.emit(bool(value[0]), str(value[1]))
+            else:
+                sig.emit(bool(value), i18n.tr("完成"))
+        else:
+            sig.emit(value)
 
     # ================= 读回 =================
     # ================= [2026-09-14] 从 HYY 配置导入 =================
@@ -1332,15 +1343,18 @@ class ParamsPage(QWidget):
                     diffs = [(i18n.tr("读回失败"), None, str(e))]
             # ⑤ 只有闸全绿才固化
             save_ok = None
+            save_code = None
             if flash_save and mres["commit"][0] and not diffs:
-                save_ok = bool(PIO.save_params(arm, 6.0)[0])
+                ok, code = PIO.save_params(arm, 6.0)
+                save_ok = bool(ok)
+                save_code = code
             # ⑥ 读回生效模型, 供基线重建
             mnow = MIO.read_model_safe(arm)
             # glob/leaf_ok/... 置空: 本次不写 global, `_on_batch_done` 据此跳过全局统计
             return {"row": rowres, "glob": None, "mat": mat,
                     "leaf_ok": {}, "fre_model_ok": True, "mask_ok": True,
                     "dyn_model": mres, "model_diffs": diffs, "model_now": mnow,
-                    "save_ok": save_ok}
+                    "save_ok": save_ok, "save_code": save_code}
 
         self._start(i18n.tr("HYY 导入下发"), worker, self._sig_hyy_done)
 
@@ -1382,11 +1396,14 @@ class ParamsPage(QWidget):
             rowres = PIO.run_ops(arm, ops)
             g, leaf_ok, fre_model_ok, mask_ok = PIO.send_global(arm, glob)
             save_ok = None
+            save_code = None
             if flash_save:
-                save_ok = bool(PIO.save_params(arm, 6.0)[0])
+                ok, code = PIO.save_params(arm, 6.0)
+                save_ok = bool(ok)
+                save_code = code
             return {"row": rowres, "glob": glob, "mat": mat,
                     "leaf_ok": leaf_ok, "fre_model_ok": fre_model_ok, "mask_ok": mask_ok,
-                    "save_ok": save_ok}
+                    "save_ok": save_ok, "save_code": save_code}
 
         self._start(i18n.tr("批量下发"), worker, self._sig_batch_done)
 
@@ -1493,10 +1510,13 @@ class ParamsPage(QWidget):
         # 唯一的落盘入口是 0x25 PARAM_SAVE。所以"没勾固化"= 掉电即回退整次导入,
         # 而原实现在这一支**什么都不说** —— 操作员会以为已经生效并归档。
         unsaved = False
+        persist_failed = False
         if res["save_ok"] is True:
             msg += i18n.tr("; 已固化到 Flash")
         elif res["save_ok"] is False:
-            msg += i18n.tr("; 固化失败 (enable 态会返回 0x04 须先失能)")
+            persist_failed = True
+            msg += i18n.tr("; 固化失败: {err}",
+                           err=PIO.err_text(res.get("save_code"), cmd=0x25))
         else:
             unsaved = True
             msg += i18n.tr("; ⚠ **未固化** —— 本次改动只在 RAM, 掉电即回退。"
@@ -1504,10 +1524,11 @@ class ParamsPage(QWidget):
         self.status.setText(msg)
         self.status.setStyleSheet(
             "background:#4a2020;color:#ffd0d0;padding:5px 8px;border-radius:3px;"
-            if unsaved else
+            if (unsaved or persist_failed) else
             "background:#23232a;color:#d8d8e0;padding:5px 8px;border-radius:3px;")
-        self._log(f"[{'OK' if not failc and gfail == 0 else 'ERR'}] "
-                  + i18n.tr("调参[批量] {msg}", msg=msg))
+        self._log(
+            f"[{'OK' if not failc and gfail == 0 and not persist_failed else 'ERR'}] "
+            + i18n.tr("调参[批量] {msg}", msg=msg))
 
     # ================= 导出 =================
     def _on_export(self):
@@ -1545,7 +1566,8 @@ class ParamsPage(QWidget):
             ok, code = PIO.save_params(arm, 6.0)
             if ok:
                 return True, i18n.tr("固化成功 (已写 Flash)")
-            return False, i18n.tr("固件拒绝: {err}", err=PIO.err_text(code))
+            return False, i18n.tr("固件拒绝: {err}",
+                                  err=PIO.err_text(code, cmd=0x25))
 
         self._start(i18n.tr("固化到 Flash"), worker, self._sig_saved)
 
@@ -1573,7 +1595,8 @@ class ParamsPage(QWidget):
             ok, code = PIO.reset_factory(arm)
             if ok:
                 return True, i18n.tr("已恢复出厂默认 (Flash 参数已失效)")
-            return False, i18n.tr("固件拒绝: {err}", err=PIO.err_text(code))
+            return False, i18n.tr("固件拒绝: {err}",
+                                  err=PIO.err_text(code, cmd=0x36))
 
         self._start(i18n.tr("恢复出厂"), worker, self._sig_factory_done)
 

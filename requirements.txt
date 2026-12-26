@@ -1,5 +1,5 @@
 # 交互层（本工具的核心依赖）—— 直连固件的薄协议 SDK。
-# 未发布到 PyPI，从源码按可编辑方式装：
+# PyPI 最新版缺少 usb_interface_number（需 litearm-python >= 1.8.0），从源码安装：
 #   pip install -e ../litearm-python
 pyserial>=3.5
 

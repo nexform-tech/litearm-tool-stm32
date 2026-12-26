@@ -320,12 +320,12 @@ def test_unmapped_reaches_dialog():
 # ---------------------------------------------------------------------------
 # 固化状态必须显式上报 (RAM vs Flash 的边界)
 # ---------------------------------------------------------------------------
-def _batch_res(snap, save_ok, model_ok=True):
+def _batch_res(snap, save_ok, model_ok=True, save_code=None):
     return {"row": {"ok": {("friction_v", j): 1.0 for j in range(7)}, "fail": {}},
             "glob": None, "leaf_ok": {}, "fre_model_ok": True, "mask_ok": True,
             "dyn_model": {"commit": (model_ok, None), "aborted": None},
             "model_diffs": [], "model_now": None, "save_ok": save_ok,
-            "mat": snap["joints"]}
+            "save_code": save_code, "mat": snap["joints"]}
 
 
 def test_unsaved_import_is_loudly_reported():
@@ -357,6 +357,15 @@ def test_save_failure_is_reported():
     pg, _ = _page(snap=snap)
     pg._on_batch_done(_batch_res(snap, save_ok=False))
     assert "固化失败" in pg.status.text()
+
+
+def test_save_failure_0x25_0x06_shows_slcan_guidance():
+    snap = load_snap()
+    pg, _ = _page(snap=snap)
+    pg._on_batch_done(_batch_res(snap, save_ok=False, save_code=0x06))
+    txt = pg.status.text()
+    assert "夹爪" in txt and "SLCAN" in txt, txt
+    assert "锁存" not in txt, txt
 
 
 # ---------------------------------------------------------------------------

@@ -1,13 +1,29 @@
-# 可选依赖：LiteGrip 夹爪（仅 Linux / SocketCAN）。
+# 可选依赖：LiteGrip 夹爪（全平台）。
 #
 #   pip install -r requirements.txt -r requirements-gripper.txt
 #
 # 不装也能启动工具：夹爪页会显示"未安装 litegrip-python"并禁用连接。
-# 需要先把 CAN 接口拉起来（1 Mbit/s）：
-#   sudo ip link set can0 type can bitrate 1000000
-#   sudo ip link set can0 up
+#
+# 通道（二选一，同一时刻只能用一个入口）：
+#   * 夹爪 CDC 串口（新固件 >=1.17.0，USB interface 3，Windows 硬件 ID 为 MI_03）：
+#     走 slcan 串口 transport，Windows / Linux 都免驱可用，夹爪页默认优先它；
+#   * Linux SocketCAN 接口（如 can0，需要 gs_usb 驱动）：
+#     需先以 1 Mbit/s 拉起（每次重启后都要做）：
+#         sudo ip link set can0 type can bitrate 1000000
+#         sudo ip link set can0 up
+#     用夹爪串口时不要把 can0 up：固件只允许一个活动入口，串口打开被拒（BEL）
+#     时会提示先执行 `ip link set can0 down`。
+# 旧固件（<1.17.0，无夹爪串口）在 Linux 上回退 can0；只支持经典 CAN 1 Mbit/s
+# 标准帧（不支持 CAN FD、29-bit 扩展帧/远程帧）。
+#
+# >=1.4.0：新增 slcan 串口 transport（`serial` extra 带 pyserial）；1.3.1 及更早
+# 只能连 Linux SocketCAN。
+# 发布前提：PyPI 上最新版尚无 slcan 串口 transport；发布/打包构建（Linux
+# build.sh 与 Windows build-windows.ps1 都安装本文件）之前必须先发布
+# litegrip-python 1.4.0（同时先发布 litearm-python 1.8.0）。未发布前，
+# 构建脚本会在这一步明确失败。
 # >=1.3.1：工具读取 GripperState.fresh / data_age_s、调用 refresh_status()，
 # 并在空闲时用 send_mit_frame() 发保活帧，压住 DM4310 约 100 ms 的通信丢失自锁。
 # 若 PYTHONPATH 先命中另一份同名 litegrip（litearm-server 自带的运行时自报
 # 2.2.0），页面会按能力降级并写明原因，而不是每个 tick 抛 AttributeError。
-litegrip-python>=1.3.1
+litegrip-python[serial]>=1.4.0

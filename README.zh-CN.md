@@ -6,11 +6,14 @@ LiteArm 运控固件（`litearm-stm32`，STM32H723）的桌面上位机工具。
 
 **应用层交互一律经 [`litearm-python`](https://github.com/nexform-tech/litearm-python) 完成** ——
 本工具不再自带协议实现，只做界面、意图层安全与调参台账。传输走板载复合 USB 的 CDC 口
-（gs_usb + CDC VCP，VID:PID `1d50:606f` → `/dev/ttyACM0`）。**唯一的例外**是固件升级页：
-STM32 ROM bootloader 是另一个 USB DFU 设备（`0483:DF11`），由 pyusb 直接驱动（见
-[固件升级](#固件升级usb-dfu)）—— 它不是应用层命令，SDK 里也没有对应 API。
+（gs_usb + CDC VCP，VID:PID `1d50:606f` → `/dev/ttyACM0`）。**例外**有两类：固件升级页
+（STM32 ROM bootloader 是另一个 USB DFU 设备 `0483:DF11`，由 pyusb 直接驱动，见
+[固件升级](#固件升级usb-dfu)）；以及 SDK 尚未提供公开 API 的少量原始查询/命令
+（板载 IMU `0x0F`、接触保护 `0x16~0x1C`，分别封装在 `litetool/imu_io.py` /
+`litetool/contact_io.py`，沿用 SDK 的原始查询通道）。
 
 要求 `litearm-python >= 2.4.0`（固件 1.12.3 的故障详情按需查询）。
+碰撞检测页需要固件 **≥ 1.18.0**（接触保护 0x16~0x1C）；旧固件会明确提示不支持。
 
 ## 架构
 
@@ -44,6 +47,7 @@ GUI 主线程 ──submit(fn)──▶ 任务队列 ──▶ SdkWorker 线程 
 | | **采集** | 固件 300Hz 控制拍采集：录制 / 查进度 / 读回预览 / 导出原始字节 / 导出解析 CSV |
 | | **日志** | 结构化 JSONL：实时视图 / 按级别、类别、文本筛选 / 原始记录详情 / 重启后历史回读 / 导出 JSONL |
 | | **故障** | 按轴故障原因（`flags` bit11 为真时按需查一次 `0x51`）+ flags + `drop_hold`；7 轴一屏，原因/处置分列 |
+| | **碰撞检测** | 固件接触保护（`0x16~0x1C`）：实时阶段/残差/峰值（4Hz 轮询）、模式与灵敏度 `0x1A`、逐关节阈值配置 `0x16`、静止标定 `0x17`、清除锁存 `0x18`、恢复暂停轨迹 `0x1C`（需顶栏运动解锁）；配置仅 RAM |
 | 操作 | **整机** | 使能 / 失能 / 复位 / 清故障 / 回零 / 全局速度 / park / 读状态 / 启动原因 |
 | | **关节** | `move_j` / `move_js` / 单关节 `move_mit` / 整臂 `move_mit_all`；实测角实时显示与 [填入当前角]；一键就绪姿态 `[0, 0.5, 0, -1, 0, 0.6, 0]`（按轴数裁剪/补 0）；显式 `movej` 接管。回零与笛卡尔运动结束后，目标框回填最终实测位（关节页自己下发的 `movej` 不会覆盖刚输入的目标） |
 | | **笛卡尔** | 读 TCP / `ik` 求解 / `move_p` / `movel` 直线 / 基座或工具系点动（按住连续、松手停止）/ 受控停止 / 一键就绪姿态（与关节页同一条关节空间 `movej` 路径） |
@@ -51,6 +55,7 @@ GUI 主线程 ──submit(fn)──▶ 任务队列 ──▶ SdkWorker 线程 
 | | **夹爪** | LiteGrip（仅 Linux）：连接 / 使能 / 张开 / 闭合 / 抓取 / 零力矩停止 / 遥测 / 标定 / 写零 |
 | 参数 | **参数表** | 关节级参数与 0x26/0x27/0x28 前馈族：读回 / 编辑下发 / ff_mask / 批量导入导出 / 固化 Flash / 恢复出厂 |
 | | **运动限制** | 逐关节 `speed_limit/vel_max/acc_max/jerk`（0x0D/0x0E，RAM-only；重启回固件默认） |
+| | **安装方向** | 正装/侧装/倒装预设、base_rpy 与 gravity 向量读写（三道闸：读当前/失能/模长）；支持读板载 BMI088 IMU（`0x0F`/`0x59`，20 帧平均 + 静止判据）得到重力方向并填入 gravity（只读查询；下发/固化仍走原流程） |
 | | **调参指南** | 公式与符号映射、读前须知、"症状→建议参数"速查、可展开逐参数详解 |
 | | **诊断** | `KIN_BENCH` 自检、启动复位原因、链路计数（CRC / 队满 / CAN 失败 / 控制拍超预算 / 1.14.4 健康分账 rq/rpy/rdrop/raa4/cmu 与逐轴 rxs0..6）、错误码文案、诊断包 |
 | | **授权** | 读设备授权记录（UID / 状态 / 客户号 / 签发日）；未激活设备可在线提交注册信息激活（`0x2F` / `0x3F`） |
@@ -106,6 +111,8 @@ SDK 侧是否还在；`tests/test_pages_sdk.py` 会盯住 UI 是否真的接到�
 | `set_ff_scalar` / `get_ff_scalar` | 参数表页全局标量（1.14.3：1..8、11、17、18、32..34；10 与 12..16 已删） |
 | `set_gravity_scale` / `set_inertia_scale` | 参数表页 `gravity_scale` / `inertia_scale` 向量（同一写口 0x26 item 7/8 的具名封装） |
 | `set_payload` / `set_gravity_vector` | 参数表页 `payload_mass`/`payload_com`/`gravity` 标量（0x28 item 4/5/6） |
+| `0x0F` / `0x59`（原始查询） | 安装方向页 [读取 IMU]（SDK 2.5.0 尚无 `get_imu`；工具沿用 `kin_bench` 的 `_write_query` + `_require().expect`，SDK 提供 `get_imu()` 后自动优先走公开方法） |
+| `0x16`~`0x1C` / `0x52` / `0x5C`（原始查询） | 碰撞检测页（SDK 尚无接触保护公开 API；沿用 `_write_query` + `_require().expect`，协议见 `litetool/contact_io.py`） |
 | `save_params` | 参数表页 [固化到 Flash]（二次确认，须先失能） |
 | `params.get_joint_param` / `all_joint_params` | 参数表页 [刷新当前] |
 | `params.set_joint_param` / `set_joint_limits` | 参数表页逐关节下发（限位写成组整发） |
@@ -311,6 +318,7 @@ litetool/
     pages/
       overview_page.py  总览      scene_page.py    3D
       capture_page.py   采集      fault_page.py    故障
+      contact_page.py   碰撞检测  installation_page.py 安装方向
       machine_page.py   整机      joint_page.py    关节
       cart_page.py      笛卡尔    zerog_page.py    零重力
       gripper_page.py   夹爪      log_page.py      日志

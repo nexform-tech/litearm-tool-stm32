@@ -318,3 +318,91 @@ def test_editing_vector_marks_custom():
     p._g_spins[0].setValue(1.0)
     assert p.lbl_rpy_state.text() == "(自定义)"
     assert rec.sent == []
+
+
+# ---------------------------------------------------------------- 板载 IMU
+def test_imu_read_and_fill_gravtiy_vector():
+    """读 IMU → 显示重力向量 → 填入控件（只填不发，正装 = (0,0,-9.81)）。"""
+    arm = FakeArm()
+    p, rec = _page(arm=arm, st=make_state(flags=0))
+    assert not p.btn_imu_fill.isEnabled()
+    p._on_imu_read()
+    assert rec.sent == ["安装方向[读取 IMU]"]
+    assert p._imu is not None and p._imu.usable
+    assert p.btn_imu_fill.isEnabled()
+    assert "gravity_base" in p.lbl_imu.text()
+    assert "有效 20/20" in p.lbl_imu.text() or "20/20" in p.lbl_imu.text()
+    rec.sent.clear()
+    p.btn_imu_fill.click()
+    assert p._vector() == pytest.approx((0.0, 0.0, -G0), abs=1e-4)
+    assert p.lbl_rpy_state.text() == "(自定义)"
+    assert rec.sent == [], "填入 gravity 只改控件，不该下发"
+    assert "IMU" in p.status.text()
+
+
+def test_imu_side_mount_fills_matching_direction():
+    """侧装时 IMU 合加速度在 +y → base 系 gravity 为 (0,-9.81,0)。"""
+    arm = FakeArm()
+    arm.imu_accel = (0.0, G0, 0.0)
+    p, _rec = _page(arm=arm, st=make_state(flags=0))
+    p._on_imu_read()
+    p.btn_imu_fill.click()
+    assert p._vector() == pytest.approx((0.0, -G0, 0.0), abs=1e-4)
+
+
+def test_imu_motion_blocks_fill():
+    """静止判据不过（角速度大）→ 禁止填入，并提示重读。"""
+    arm = FakeArm()
+    arm.imu_gyro = (0.0, 0.0, 0.5)
+    p, _rec = _page(arm=arm, st=make_state(flags=0))
+    before = p._vector()
+    p._on_imu_read()
+    assert p._imu is not None and not p._imu.usable
+    assert not p.btn_imu_fill.isEnabled()
+    assert "检测到运动" in p.lbl_imu.text()
+    p._on_imu_fill()
+    assert p._vector() == pytest.approx(before)
+    assert "不可用" in p.status.text()
+
+
+def test_imu_unsupported_firmware_reports_error():
+    arm = FakeArm()
+    arm.imu_supported = False
+    p, _rec = _page(arm=arm, st=make_state(flags=0))
+    p._on_imu_read()
+    assert p._imu is None
+    assert "失败" in p.status.text()
+    assert "0x0F" in p.status.text() or "不支持" in p.status.text()
+    assert not p.btn_imu_fill.isEnabled()
+
+
+def test_imu_disconnect_clears_sample():
+    arm = FakeArm()
+    p, _rec = _page(arm=arm, st=make_state(flags=0))
+    p._on_imu_read()
+    assert p._imu is not None
+    p.set_online(False)
+    assert p._imu is None
+    assert not p.btn_imu_fill.isEnabled()
+    assert "尚未读取" in p.lbl_imu.text()
+
+
+def test_imu_partial_valid_ratio_blocks_fill():
+    """20 帧里只有一半有效（<80%）→ 不可用，禁止填入。"""
+    arm = FakeArm()
+    p, _rec = _page(arm=arm, st=make_state(flags=0))
+    # 让 FakeArm 每读一次交替 valid/invalid
+    calls = {"i": 0}
+    orig = arm._write_query
+
+    def alternating(cmd, payload=b""):
+        calls["i"] += 1
+        arm.imu_valid = (calls["i"] % 2 == 0)
+        return orig(cmd, payload)
+
+    arm._write_query = alternating       # type: ignore[assignment]
+    p._on_imu_read()
+    assert p._imu is not None
+    assert p._imu.valid == 10 and p._imu.total == 20
+    assert not p._imu.usable
+    assert not p.btn_imu_fill.isEnabled()

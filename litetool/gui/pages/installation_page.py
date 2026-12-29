@@ -39,6 +39,7 @@ from PyQt5.QtWidgets import (QLabel, QMessageBox, QPushButton, QVBoxLayout,
                              QWidget)
 
 from litetool import i18n
+from litetool import imu_io as IMU
 from litetool import model_io as MIO
 from litetool import param_catalog as C
 from litetool import params_io as PIO
@@ -104,6 +105,8 @@ class InstallationPage(QWidget):
     sig_read_done = pyqtSignal(object)
     sig_apply_done = pyqtSignal(object)
     sig_save_done = pyqtSignal(object)
+    sig_imu_done = pyqtSignal(object)
+    sig_imu_live = pyqtSignal(bool)     # 请求 SdkWorker 开启/停止实时 IMU 轮询
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -125,6 +128,11 @@ class InstallationPage(QWidget):
         self._loading = False           # 程序性回填中，别触发联动
         self._status_src = ("未连接 — 连接后可用", None)
         self._dev = None                # (向量, 预设名) —— 设备当前行
+        self._imu = None                # 最近一次 IMU 聚合结果（ImuAggregate）
+        self._imu_live_on = False       # 实时显示开关（页面侧状态）
+        self._imu_live_sample = None    # 实时单帧 ImuSample | None
+        self._imu_live_error = None     # 实时读取失败原因文本 | None
+        self._imu_live_guard = False    # 程序性 setChecked 时屏蔽 toggled 回调
 
         gp = C.GLOBAL_BY_KEY["gravity"]
         self._gp = gp
@@ -155,6 +163,54 @@ class InstallationPage(QWidget):
                               "「侧装 +y」是哪一边。不确定就用 base_rpy 推导，"
                               "或在 pylitearm 侧 set_installation/get_installation 取同一组值。"))
 
+        # ---- 板载 IMU 读取安装方向（只读查询） ----
+        self.btn_imu_read = TrButton("读取 IMU（20 帧平均）")
+        self.btn_imu_read.setMinimumHeight(34)
+        tr_tooltip(
+            self.btn_imu_read,
+            "查询固件 0x0F GET_IMU（只读，不改变设备状态）。\n"
+            "将 STM32 板与机械臂底座按约定方向对齐（IMU 坐标 = base 坐标），"
+            "保持静止后读取；固件返回的 gravity_base 已换算到 base 系。")
+        self.btn_imu_read.clicked.connect(self._on_imu_read)
+
+        self.btn_imu_live = TrButton("实时显示")
+        self.btn_imu_live.setCheckable(True)
+        self.btn_imu_live.setMinimumHeight(34)
+        tr_tooltip(
+            self.btn_imu_live,
+            "每 100 ms 查询一次固件 0x0F GET_IMU（单帧缓存快照，只读）。\n"
+            "用于和水平仪、其他 IMU 对照原始 accel / gravity_base / gyro；\n"
+            "关闭或切换到其他页面后自动停止。")
+        self.btn_imu_live.toggled.connect(self._on_imu_live_toggled)
+
+        self.btn_imu_fill = TrButton("填入 gravity（归一化到 9.81）")
+        self.btn_imu_fill.setMinimumHeight(34)
+        tr_tooltip(
+            self.btn_imu_fill,
+            "把 IMU 测得的重力方向填入 ③ 的 gravity 向量；模长固定为 9.81 m/s²。\n"
+            "只改控件，不下发 —— 之后仍需按 ④ 的流程失能后下发并固化。")
+        self.btn_imu_fill.clicked.connect(self._on_imu_fill)
+
+        self.lbl_imu_live = QLabel(i18n.tr("实时（单帧）：—（未开启）"))
+        self.lbl_imu_live.setWordWrap(True)
+        self.lbl_imu_live.setStyleSheet("color:#c8c8c8;")
+
+        self.lbl_imu = QLabel(i18n.tr("IMU 平均：—（尚未读取）"))
+        self.lbl_imu.setWordWrap(True)
+        self.lbl_imu.setStyleSheet("color:#c8c8c8;")
+
+        g_imu = group(
+            "② 板载 IMU 识别重力方向（可选）",
+            note("将 STM32 板与机械臂底座按约定方向对齐（IMU 坐标 = base 坐标），"
+                 "保持静止后读取；只读查询，不改变设备状态。"
+                 "gravity_base 由固件换算到 base 系。"
+                 "「实时显示」用于对照水平仪/其他 IMU（单帧）；"
+                 "「读取 IMU」取 20 帧平均，供填入 gravity 使用。"),
+            row(self.btn_imu_read, self.btn_imu_live, self.btn_imu_fill),
+            row(self.lbl_imu_live),
+            row(self.lbl_imu),
+        )
+
         # ---- base_rpy → gravity 联动 ----
         self._rpy_spins = [spin(-3.15, 3.15, 0.0, 0.01, 4) for _ in range(3)]
         for s in self._rpy_spins:
@@ -171,7 +227,7 @@ class InstallationPage(QWidget):
         self.lbl_mag.setMinimumWidth(190)
 
         g_vec = group(
-            "② 安装姿态与向量（{unit}）",
+            "③ 安装姿态与向量（{unit}）",
             row(TrLabel("base_rpy  roll"), self._rpy_spins[0],
                 TrLabel("pitch"), self._rpy_spins[1],
                 TrLabel("yaw"), self._rpy_spins[2], self.lbl_rpy_state),
@@ -207,7 +263,7 @@ class InstallationPage(QWidget):
         self.lbl_dev = QLabel(i18n.tr("设备当前：—"))
         self.lbl_dev.setStyleSheet("color:#c8c8c8;")
 
-        g_ops = group("③ 读 / 下发 / 固化",
+        g_ops = group("④ 读 / 下发 / 固化",
                       row(self.btn_read, self.btn_apply, self.btn_save),
                       row(self.lbl_dev))
 
@@ -219,6 +275,7 @@ class InstallationPage(QWidget):
         lay.addWidget(self.status)
         lay.addWidget(self.hint_lbl)
         lay.addWidget(g_preset)
+        lay.addWidget(g_imu)
         lay.addWidget(g_vec)
         lay.addWidget(g_ops)
         lay.addStretch(1)
@@ -226,6 +283,7 @@ class InstallationPage(QWidget):
         self.sig_read_done.connect(self._on_read_done)
         self.sig_apply_done.connect(self._on_apply_done)
         self.sig_save_done.connect(self._on_save_done)
+        self.sig_imu_done.connect(self._on_imu_done)
         self._loading = False          # 控件齐了, 开联动
         self._update_mag()
         self._refresh()
@@ -297,6 +355,12 @@ class InstallationPage(QWidget):
         self._baseline = None
         # 换会话后旧会话在途任务的回调不会再到达本页 ⇒ 清忙态，否则页面一进来就是灰的
         self._busy = False
+        self.stop_imu_live()
+        self._imu = None
+        self._imu_live_sample = None
+        self._imu_live_error = None
+        self._render_imu()
+        self._render_imu_live()
         self._refresh()
 
     def set_online(self, onl: bool):
@@ -308,7 +372,13 @@ class InstallationPage(QWidget):
                 self._baseline = None
                 self._busy = False
                 self._dev = None
+                self._imu = None
+                self.stop_imu_live()
+                self._imu_live_sample = None
+                self._imu_live_error = None
                 self._render_dev()
+                self._render_imu()
+                self._render_imu_live()
                 self._set_status("离线 — 断开或 500ms 无状态帧；重连后自动恢复")
             self._refresh()
 
@@ -349,16 +419,144 @@ class InstallationPage(QWidget):
             "设备当前：({x:+.4f}, {y:+.4f}, {z:+.4f}) = {name}   |g|={mag:.4f}",
             x=g[0], y=g[1], z=g[2], name=i18n.tr(name), mag=_mag(g)))
 
+    def _render_imu(self) -> None:
+        a = self._imu
+        if a is None:
+            self.lbl_imu.setText(i18n.tr("IMU 平均：—（尚未读取）"))
+            self.lbl_imu.setStyleSheet("color:#c8c8c8;")
+            return
+        g = a.gravity_base
+        n = a.normalized_gravity or (0.0, 0.0, 0.0)
+        motion = i18n.tr("静止") if a.stationary else i18n.tr(
+            "⚠ 检测到运动，请静止后重读")
+        self.lbl_imu.setText(i18n.tr(
+            "有效 {valid}/{total}  err={err}  {motion}\n"
+            "gravity_base（原始）：({gx:+.4f}, {gy:+.4f}, {gz:+.4f}) m/s²  |g|={gmag:.4f}\n"
+            "归一化到 9.81：({nx:+.4f}, {ny:+.4f}, {nz:+.4f}) m/s²\n"
+            "accel：({ax:+.3f}, {ay:+.3f}, {az:+.3f})  σ=({sx:.3f}, {sy:.3f}, {sz:.3f}) m/s²\n"
+            "gyro：({wx:+.4f}, {wy:+.4f}, {wz:+.4f}) rad/s   温度：{temp:.2f} °C   tick={tick} ms",
+            valid=a.valid, total=a.total, err=a.err, motion=motion,
+            gx=g[0], gy=g[1], gz=g[2], gmag=a.gravity_mag,
+            nx=n[0], ny=n[1], nz=n[2],
+            ax=a.accel[0], ay=a.accel[1], az=a.accel[2],
+            sx=a.accel_sd[0], sy=a.accel_sd[1], sz=a.accel_sd[2],
+            wx=a.gyro[0], wy=a.gyro[1], wz=a.gyro[2],
+            temp=a.temp_c, tick=a.tick_ms))
+        self.lbl_imu.setStyleSheet(
+            "color:#98c379;" if a.usable else "color:#ffd166;")
+
+    def _render_imu_live(self) -> None:
+        if self._imu_live_error is not None:
+            self.lbl_imu_live.setText(i18n.tr(
+                "实时：读取失败 — {err}", err=self._imu_live_error))
+            self.lbl_imu_live.setStyleSheet("color:#ffd166;")
+            return
+        s = self._imu_live_sample
+        if s is None:
+            if self._imu_live_on:
+                self.lbl_imu_live.setText(i18n.tr("实时（单帧）：读取中…"))
+            else:
+                self.lbl_imu_live.setText(i18n.tr("实时（单帧）：—（未开启）"))
+            self.lbl_imu_live.setStyleSheet("color:#c8c8c8;")
+            return
+        acc, g, w = s.accel, s.gravity_base, s.gyro
+        prefix = (i18n.tr("实时（单帧）") if self._imu_live_on
+                  else i18n.tr("实时已停止（最后值）"))
+        valid_txt = "" if s.valid else i18n.tr(
+            "  ⚠ 无效 err={err}", err=s.err)
+        self.lbl_imu_live.setText(i18n.tr(
+            "{prefix}  tick={tick} ms{valid_txt}\n"
+            "accel：({ax:+.4f}, {ay:+.4f}, {az:+.4f}) m/s²  |a|={amag:.4f}\n"
+            "gravity_base：({gx:+.4f}, {gy:+.4f}, {gz:+.4f}) m/s²  |g|={gmag:.4f}\n"
+            "gyro：({wx:+.4f}, {wy:+.4f}, {wz:+.4f}) rad/s   温度：{temp:.2f} °C",
+            prefix=prefix, tick=s.tick_ms, valid_txt=valid_txt,
+            ax=acc[0], ay=acc[1], az=acc[2], amag=_mag(acc),
+            gx=g[0], gy=g[1], gz=g[2], gmag=_mag(g),
+            wx=w[0], wy=w[1], wz=w[2], temp=s.temp_c))
+        self.lbl_imu_live.setStyleSheet(
+            "color:#98c379;" if s.valid else "color:#ffd166;")
+
+    def _set_live_checked(self, checked: bool) -> None:
+        """程序性改按钮状态时不触发 `toggled` → 避免和 worker 通知来回打转。"""
+        self._imu_live_guard = True
+        try:
+            self.btn_imu_live.setChecked(bool(checked))
+        finally:
+            self._imu_live_guard = False
+
+    def _on_imu_live_toggled(self, on: bool) -> None:
+        if self._imu_live_guard:
+            return
+        if on and not self._can_run():
+            self._set_live_checked(False)
+            self._render_imu_live()
+            self._refresh()
+            return
+        if on:
+            self._imu_live_on = True
+            self._imu_live_sample = None
+            self._imu_live_error = None
+            self._render_imu_live()
+            self.sig_imu_live.emit(True)
+            self._refresh()
+            self._set_status("IMU 实时显示已开启（10Hz，单帧）")
+        else:
+            self._imu_live_on = False
+            self.sig_imu_live.emit(False)
+            self._render_imu_live()
+            self._refresh()
+            self._set_status("IMU 实时显示已停止")
+
+    def stop_imu_live(self) -> None:
+        """停止实时显示（切页/断线/换会话调用）。幂等。"""
+        if not self._imu_live_on and not self.btn_imu_live.isChecked():
+            return
+        self._imu_live_on = False
+        self._imu_live_error = None
+        if self.btn_imu_live.isChecked():
+            self._set_live_checked(False)
+        self.sig_imu_live.emit(False)
+        self._render_imu_live()
+        self._refresh()
+
+    def update_imu_live(self, result) -> None:
+        """接收 SdkWorker 的实时 IMU 结果 `(ImuSample|None, 异常|None)`。"""
+        try:
+            sample, err = result
+        except Exception:  # noqa: BLE001 - 形状不对直接忽略，不能崩 GUI
+            return
+        if err is not None:
+            self._imu_live_error = str(err)
+            self._imu_live_on = False
+            self._imu_live_sample = None
+            if self.btn_imu_live.isChecked():
+                self._set_live_checked(False)
+            self.sig_imu_live.emit(False)
+            self._render_imu_live()
+            self._refresh()
+            self._set_status("IMU 实时读取失败：{err}", err=err)
+            self._log(i18n.tr("[ERR] IMU 实时读取失败：{err}", err=err))
+            return
+        self._imu_live_error = None
+        self._imu_live_sample = sample
+        self._render_imu_live()
+
     def retranslate(self) -> None:
         source, fmt = self._status_src
         self._set_status(source, **(fmt or {}))
         self._render_dev()
+        self._render_imu()
+        self._render_imu_live()
         self._update_mag()
         self._refresh()
 
     def _refresh(self):
         on = self._can_run()
         self.btn_read.setEnabled(on)
+        self.btn_imu_read.setEnabled(on)
+        self.btn_imu_live.setEnabled(on or self._imu_live_on)
+        self.btn_imu_fill.setEnabled(
+            on and self._imu is not None and self._imu.usable)
         ready = on and self._device_synced
         self.btn_apply.setEnabled(ready)
         self.btn_save.setEnabled(ready)
@@ -439,8 +637,10 @@ class InstallationPage(QWidget):
         if res is None or not res.ok:
             err = res.error if res is not None else "未执行"
             self._log(i18n.tr("[ERR] 安装方向[{what}] 失败：{err}", what=what, err=err))
-            self._set_status("失败：{err}", err=err)
             sig.emit(None)
+            # ⚠ 失败文案放在回调之后：回调里的 `_refresh()` 在未读当前时会写
+            # "请先读当前"提示，放在前面会被覆盖成成功态提示（误报）
+            self._set_status("失败：{err}", err=err)
             return
         sig.emit(res.value)
 
@@ -474,6 +674,40 @@ class InstallationPage(QWidget):
         self._render_dev()
         self._set_status("已读取设备当前装向（{name}）", name=i18n.tr(name))
         self._refresh()
+
+    # ================= 板载 IMU =================
+    def _on_imu_read(self):
+        self._start(i18n.tr("读取 IMU"), _worker_read_imu, self.sig_imu_done)
+
+    def _on_imu_done(self, val):
+        if val is None:
+            self._refresh()
+            return
+        self._imu = val
+        self._render_imu()
+        motion = i18n.tr("静止") if val.stationary else i18n.tr("⚠ 检测到运动")
+        if not val.usable:
+            self._log(i18n.tr(
+                "[WARN] IMU 样本不可用：有效 {valid}/{total}，|g|={mag:.4f} m/s²，"
+                "accel σmax={sd:.3f} m/s²，gyro |ω|={gyr:.4f} rad/s；请静止后重读",
+                valid=val.valid, total=val.total, mag=val.gravity_mag,
+                sd=max(val.accel_sd), gyr=val.gyro_mag))
+        self._refresh()
+        # ⚠ 放在 _refresh 之后：未 [读当前] 时 _refresh 会写入"请先读当前"提示
+        self._set_status("IMU 读取完成：有效 {valid}/{total}，{motion}",
+                         valid=val.valid, total=val.total, motion=motion)
+
+    def _on_imu_fill(self):
+        a = self._imu
+        if a is None or not a.usable or a.normalized_gravity is None:
+            self._refresh()
+            self._set_status("已拒绝 — IMU 样本不可用（未静止或有效帧不足），请静止后重读")
+            return
+        g = a.normalized_gravity
+        self._set_vector(g)
+        self._custom = True
+        self._update_mag()
+        self._set_status("已填入 gravity 向量（来自 IMU，归一化到 9.81）")
 
     # ================= 下发 =================
     def _on_apply(self):
@@ -570,6 +804,11 @@ class InstallationPage(QWidget):
 
 
 # ================= 后台 worker（在 SDK 所有者线程执行） =================
+def _worker_read_imu(arm):
+    """读 20 帧 IMU 并聚合（只读查询；耗时约 0.2 s）。"""
+    return IMU.sample_imu(arm, n=IMU.N_SAMPLES, interval=IMU.INTERVAL_S)
+
+
 def _worker_read(arm):
     vals = []
     for sub in (0, 1, 2):

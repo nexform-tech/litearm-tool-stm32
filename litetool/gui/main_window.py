@@ -21,6 +21,7 @@ from PyQt5.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame,
 import litearm as pa
 
 from litetool import checks
+from litetool import contact_io
 from litetool import dfu
 from litetool import i18n
 from litetool import obs
@@ -35,6 +36,7 @@ from litetool.gui.prefs import UiPreferences
 from litetool.gui.pages.capture_page import CapturePage
 from litetool.gui.pages.activation_page import ActivationPage
 from litetool.gui.pages.cart_page import CartPage
+from litetool.gui.pages.contact_page import ContactPage
 from litetool.gui.pages.diag_page import DiagPage
 from litetool.gui.pages.fault_page import FaultPage
 from litetool.gui.pages.firmware_page import FirmwarePage
@@ -115,6 +117,7 @@ class MainWindow(QMainWindow):
             on_online=lambda ok, why: self.bridge.sig_online.emit(ok, why),
             on_task=lambda res: self.bridge.sig_task.emit(res, None),
             on_reconnect=lambda n, why: self.bridge.sig_reconnect.emit(n, why),
+            on_imu=lambda sample, err: self.bridge.sig_imu.emit((sample, err)),
             plot_window_s=settings.plot_window_s,
         )
 
@@ -224,6 +227,9 @@ class MainWindow(QMainWindow):
         self.pages["machine"].set_speed_percent(self._speed_percent)
         self._add_page("fault", "故障", "当前故障/原因/处置/事件历史/诊断包",
                        FaultPage())
+        self._add_page("contact", "碰撞检测",
+                       "接触保护（0x16~0x1C）：阈值/模式/标定/清除/恢复",
+                       ContactPage())
         self._add_page("joint", "关节", "movej / move_js / move_mit",
                        JointPage(self._settings))
         self._add_page("cart", "笛卡尔", "get_tcp / ik / move_p",
@@ -307,7 +313,7 @@ class MainWindow(QMainWindow):
         return self.stack.currentWidget().widget()
 
     _GROUPS = {"监视": ("overview", "scene", "capture", "log"),
-               "操作": ("machine", "fault", "joint", "cart", "zerog", "gripper"),
+               "操作": ("machine", "fault", "contact", "joint", "cart", "zerog", "gripper"),
                # ⚠ 新页 key 必须登记在这里: `_group_for` 用的是无默认值的 next(),
                # 漏登记会在 __init__ 期间抛 StopIteration -> 崩启动。
                "参数": ("params", "motion", "install", "activation", "firmware",
@@ -339,6 +345,11 @@ class MainWindow(QMainWindow):
         m.status_now.connect(self._on_status_now)
         self.pages["fault"].cmd.connect(self._on_ctrl_cmd)
         self.pages["fault"].diag_req.connect(self._copy_diagnostics)
+        contact = self.pages["contact"]
+        contact.set_log(
+            lambda m, **kw: self._log(m, **{**kw, "category": "contact"}))
+        contact.set_submit(self._submit)
+        contact.resume_req.connect(self._on_contact_resume)
         j.movej.connect(self._on_movej)
         j.movej_takeover.connect(lambda qs: self._on_movej(qs, supersede=True))
         j.move_js.connect(self._on_move_js)
@@ -364,6 +375,8 @@ class MainWindow(QMainWindow):
         self.pages["install"].set_log(
             lambda m: self._log(m, category="installation"))
         self.pages["install"].set_submit(self._submit)
+        self.pages["install"].sig_imu_live.connect(self.worker.set_imu_live)
+        self.bridge.sig_imu.connect(self.pages["install"].update_imu_live)
         self.pages["gripper"].set_log(self._log)
         self.pages["activation"].set_log(self._log)
         self.pages["activation"].set_submit(self._submit)
@@ -376,6 +389,10 @@ class MainWindow(QMainWindow):
         self.pages["settings"].language_changed.connect(self._on_language_changed)
 
     def _on_nav(self, key: str):
+        if key != "install" and "install" in self.pages:
+            self.pages["install"].stop_imu_live()
+        if "contact" in self.pages:
+            self.pages["contact"].set_active(key == "contact")
         scroll = self.scrolls.get(key)
         if scroll is not None:
             self.stack.setCurrentWidget(scroll)
@@ -718,7 +735,7 @@ class MainWindow(QMainWindow):
 
     def _set_armed(self, on: bool):
         self._armed = on
-        for key in ("machine", "joint", "cart", "zerog"):
+        for key in ("machine", "joint", "cart", "zerog", "contact"):
             page = self.pages[key]
             page.set_fault_blocked(self._fault_blocked)
             page.set_armed(on)
@@ -734,13 +751,16 @@ class MainWindow(QMainWindow):
             self._log(i18n.tr("[WARN] 运动控制已锁定 — {reason}", reason=reason))
 
     # ================= 运动闸门（唯一收口） =================
-    def _motion_denied(self, op: str) -> bool:
+    def _motion_denied(self, op: str, *, check_speed: bool = True) -> bool:
         """能不能发这条运动命令；不能则记日志并返回 True。
 
         ⚠ 各页按钮的 `setEnabled(False)` **只是 UX，不是安全边界**。任何能到达
         处理函数的路径都必须在这里被挡住：代码里直接 emit、将来某页漏禁一个控件、
         快捷键、某个 `_refresh()` 分支写错。守卫只做在控件状态上，就等于没有守卫
         —— 本仓 2026-09-13 评审的"新增守卫是死代码"是同一类问题。
+
+        `check_speed=False` 用于不经过全局速度的运动（如接触恢复 0x1C，
+        固件按 ≤25% 自行限速）。
         """
         if not self._connected:
             self._log(i18n.tr("[WARN] 拒绝 {op} — 未连接", op=op))
@@ -753,7 +773,7 @@ class MainWindow(QMainWindow):
             self._log(i18n.tr("[WARN] 拒绝 {op} — 运动未解锁（先勾选顶栏的确认项）",
                               op=op))
             return True
-        if self._speed_percent <= 0:
+        if check_speed and self._speed_percent <= 0:
             self._log(i18n.tr(
                 "[WARN] 拒绝 {op} — 全局速度为 0%（先把整机页速度调高）", op=op))
             return True
@@ -862,6 +882,7 @@ class MainWindow(QMainWindow):
         self._maybe_sync_speed(st)
         self._sync_fault_detail(st)
         self.pages["fault"].update_from(st, self._fault_detail)
+        self.pages["contact"].update_from(st)
         # 事件历史：只记**新出现**的 (轴, 原因)；清故障后快照随之清空
         detail = self._fault_detail
         cur = set(getattr(detail, "fault_reasons", []) or []) if detail else \
@@ -931,6 +952,7 @@ class MainWindow(QMainWindow):
         self.pages["params"].set_busy(busy)
         self.pages["motion"].set_busy(busy)
         self.pages["install"].set_busy(busy)
+        self.pages["contact"].set_busy(busy)
 
     def _tick_plot(self):
         self.pages["overview"].refresh_plot(self.worker.model)
@@ -960,6 +982,17 @@ class MainWindow(QMainWindow):
         elif name == "disable":
             self._submit(i18n.tr("失能 disable"), lambda arm: arm.disable(),
                          self._after_disabled)
+
+    # ================= 碰撞检测恢复（会动臂，走运动闸门） =================
+    def _on_contact_resume(self):
+        op = i18n.tr("碰撞恢复 0x1C")
+        if self._motion_denied(op, check_speed=False):
+            return
+        page = self.pages["contact"]
+        what = i18n.tr("恢复暂停轨迹")
+        page.mark_busy(what)
+        self._submit(op, lambda arm: contact_io.resume_contact(arm),
+                     lambda res: page.on_resume_done(res, what))
 
     def _after_reset(self, res):
         if res.ok:

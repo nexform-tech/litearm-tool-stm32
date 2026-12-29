@@ -7,12 +7,15 @@ Desktop host tool for the LiteArm motion-control firmware (`litearm-stm32`, STM3
 **All application-level interaction goes through [`litearm-python`](https://github.com/nexform-tech/litearm-python)** —
 the tool no longer carries its own protocol implementation; it only provides the UI, the
 operator-intent safety layer, and the tuning ledger. Transport is the onboard composite USB
-CDC port (gs_usb + CDC VCP, VID:PID `1d50:606f` → `/dev/ttyACM0`). The **one exception** is the
-firmware upgrade page: the STM32 ROM bootloader is a separate USB DFU device (`0483:DF11`),
-driven directly through pyusb (see [Firmware upgrade](#firmware-upgrade-usb-dfu)); it is not an
-application-level command and has no `litearm-python` API.
+CDC port (gs_usb + CDC VCP, VID:PID `1d50:606f` → `/dev/ttyACM0`). There are two kinds of
+exceptions: the firmware upgrade page (the STM32 ROM bootloader is a separate USB DFU device
+`0483:DF11`, driven directly through pyusb; see [Firmware upgrade](#firmware-upgrade-usb-dfu));
+and a few raw queries/commands not yet exposed by the SDK (onboard IMU `0x0F` and contact
+protection `0x16–0x1C`, wrapped in `imu_io.py` / `contact_io.py` using the SDK's raw query
+channel).
 
 Requires `litearm-python >= 2.4.0` (firmware 1.12.3 fault-detail-on-demand query).
+The collision-detection page requires firmware **≥ 1.18.0** (contact protection 0x16–0x1C); older firmware reports unsupported.
 
 ## Architecture
 
@@ -50,6 +53,7 @@ three navigation groups on the left + a collapsible log at the bottom.
 | | **Capture** | Firmware 300 Hz control-tick capture: record / progress / read-back preview / export raw bytes / export the parsed samples as CSV |
 | | **Logs** | Structured JSONL: live view / filter by level, category and text / raw-record detail / history read-back across restarts / export JSONL |
 | | **Faults** | Per-axis fault reasons (`0x51` on demand when `flags` bit11 is set) + flags + `drop_hold`; all 7 axes on one screen, reason and action in separate columns |
+| | **Collision detection** | Firmware contact protection (`0x16–0x1C`): live phase/residual/peak (4 Hz polling), mode and sensitivity `0x1A`, per-joint thresholds `0x16`, stationary calibration `0x17`, clear latch `0x18`, resume paused trajectory `0x1C` (requires top-bar motion unlock); configuration is RAM-only |
 | Operate | **Machine** | Enable / disable / reset / clear faults / home / global speed / park / read state / reset reason |
 | | **Joints** | `move_j` / `move_js` / single-joint `move_mit` / whole-arm `move_mit_all`; live measured angles and [Fill from current angles]; one-click ready pose `[0, 0.5, 0, -1, 0, 0.6, 0]` (trimmed/padded to the axis count); explicit `movej` takeover. Target boxes are re-synced to the final measured position after home and Cartesian moves (a joint-page `movej` leaves a freshly typed target untouched) |
 | | **Cartesian** | Read TCP / `ik` solve / `move_p` / `movel` (straight line) / base- or tool-frame jog (hold to run, release to stop) / controlled stop / one-click ready pose (the same joint-space `movej` path as the joint page) |
@@ -57,6 +61,7 @@ three navigation groups on the left + a collapsible log at the bottom.
 | | **Gripper** | LiteGrip (Linux only): connect / enable / open / close / grasp / zero-torque stop / telemetry / calibration / write zero |
 | Tuning | **Parameters** | Joint parameters and the 0x26/0x27/0x28 feed-forward family: read back / edit and send / ff_mask / batch import-export / persist to flash / factory reset |
 | | **Motion limits** | Per-joint `speed_limit / vel_max / acc_max / jerk` (`0x0D/0x0E`, RAM-only; reboot restores firmware defaults) |
+| | **Installation** | Presets for upright / inverted / side mount plus base_rpy and gravity vector read/write (three gates: read current / disarmed / magnitude); reads the onboard BMI088 IMU (`0x0F`/`0x59`, 20-frame average + stationary check) for the gravity direction and fills the gravity vector (read-only query; apply/persist still follows the normal flow) |
 | | **Tuning guide** | Formulas and symbol mapping, read-before-you-start notes, symptom→parameter quick table, expandable per-parameter details |
 | | **Diagnostics** | `KIN_BENCH` self-test, reset reason, link counters (CRC / queue full / CAN failures / control-tick overruns / 1.14.4 health accounting rq/rpy/rdrop/raa4/cmu and per-axis rxs0..6), error-code text, diagnostics bundle |
 | | **Activation** | Read the device license record (UID / state / customer id / issue date); online registration to activate an unactivated arm (`0x2F` / `0x3F`) |
@@ -117,6 +122,8 @@ whether the UI is actually wired to it).
 | `set_ff_scalar` / `get_ff_scalar` | Parameters page global scalars (1.14.3: 1..8, 11, 17, 18, 32..34; 10 and 12..16 removed) |
 | `set_gravity_scale` / `set_inertia_scale` | Parameters page `gravity_scale` / `inertia_scale` vectors (named wrappers over the same 0x26 items 7/8) |
 | `set_payload` / `set_gravity_vector` | Parameters page `payload_mass` / `payload_com` / `gravity` scalars (0x28 items 4/5/6) |
+| `0x0F` / `0x59` (raw query) | Installation page [Read IMU] (SDK 2.5.0 has no `get_imu` yet; the tool follows `kin_bench`'s `_write_query` + `_require().expect` path and automatically prefers the public `get_imu()` once the SDK provides it) |
+| `0x16`–`0x1C` / `0x52` / `0x5C` (raw query) | Collision-detection page (SDK has no public contact-protection API yet; uses `_write_query` + `_require().expect`; protocol in `litetool/contact_io.py`) |
 | `save_params` | Parameters page [Persist to flash] (confirmation; the arm must be disabled) |
 | `params.get_joint_param` / `all_joint_params` | Parameters page [Refresh current] |
 | `params.set_joint_param` / `set_joint_limits` | Parameters page per-joint send (limits are sent as a pair) |
@@ -358,6 +365,7 @@ litetool/
     pages/
       overview_page.py  Overview      scene_page.py   3D
       capture_page.py   Capture       fault_page.py   Faults
+      contact_page.py   Collision detection  installation_page.py  Installation direction
       machine_page.py   Machine       joint_page.py   Joints
       cart_page.py      Cartesian     zerog_page.py   Zero-G
       gripper_page.py   Gripper       log_page.py      Logs

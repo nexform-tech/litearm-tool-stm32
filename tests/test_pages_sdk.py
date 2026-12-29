@@ -381,3 +381,19 @@ def test_ik_on_1j_bench_does_not_send_bad_seed():
         assert seed is None, f"喂了长度 {len(seed)} 的种子给 SDK"
     finally:
         w.close()
+
+
+# ---------------------------------------------------------------- 安装方向 / IMU
+def test_install_imu_live_reaches_page_and_stops_on_nav(win):
+    """实时 IMU 经 SdkWorker 空闲拍 → 信号桥 → 安装方向页；切页自动停止。"""
+    w, arm, app = win
+    pg = w.pages["install"]
+    pg.btn_imu_live.click()
+    assert pg._imu_live_on is True
+    assert pump(app, lambda: pg._imu_live_sample is not None, timeout=2.0)
+    txt = pg.lbl_imu_live.text()
+    assert "gravity_base" in txt and "accel" in txt and "gyro" in txt
+    w._on_nav("overview")
+    assert pg._imu_live_on is False
+    assert not pg.btn_imu_live.isChecked()
+    assert pg.lbl_imu_live.text() != ""      # 保留最后值并标明已停止

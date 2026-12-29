@@ -40,6 +40,10 @@ from litetool.plot_model import PlotModel
 __all__ = ["SdkWorker", "TaskResult", "StateHookMissing",
            "exit_zero_g_and_hold"]
 
+#: 实时 IMU 显示轮询间隔（秒）。固件缓存 10ms 刷新；10Hz 足够对照水平仪/其他 IMU，
+#: 又不刷屏。只在“实时显示”开启时运行，复用所有者线程的空闲拍，不占任务队列。
+IMU_LIVE_INTERVAL_S = 0.1
+
 #: seq 位宽 —— 固件 1.5.0 起为真 u16（仅发送成功才计数），旧布局 8 位回绕。
 SEQ_MOD = 0x10000
 
@@ -177,6 +181,7 @@ class SdkWorker:
                  on_online: Optional[Callable[[bool, str], None]] = None,
                  on_task: Optional[Callable[[TaskResult], None]] = None,
                  on_reconnect: Optional[Callable[[int, str], None]] = None,
+                 on_imu: Optional[Callable[[Any, Optional[BaseException]], None]] = None,
                  clock: Callable[[], float] = time.monotonic,
                  offline_timeout: float = 1.0,
                  idle_timeout: float = 0.15,
@@ -184,13 +189,17 @@ class SdkWorker:
                  auto_reconnect: bool = True,
                  reconnect_initial_s: float = 0.5,
                  reconnect_max_s: float = 5.0,
-                 close_join_s: float = 3.0):
+                 close_join_s: float = 3.0,
+                 imu_live_interval_s: float = IMU_LIVE_INTERVAL_S):
         self._factory = arm_factory or (lambda port: pa.Arm(port=port).connect())
         self._log = log if log is not None else (lambda m: None)
         self._on_online = on_online if on_online is not None else (lambda ok, why: None)
         self._on_task = on_task if on_task is not None else (lambda r: None)
         self._on_reconnect = on_reconnect if on_reconnect is not None else \
             (lambda attempt, why: None)
+        self._on_imu = on_imu if on_imu is not None else (lambda s, e: None)
+        self._imu_live = threading.Event()
+        self._imu_live_interval = max(0.01, float(imu_live_interval_s))
         self._clock = clock
         self._offline_timeout = offline_timeout
         self._idle_timeout = idle_timeout
@@ -365,6 +374,36 @@ class SdkWorker:
             return
         self._tasks.put((name, fn, on_done))
 
+    def set_imu_live(self, enabled: bool) -> None:
+        """开启/停止实时 IMU 轮询（所有者线程空闲拍执行，不走任务队列、不计 busy）。
+
+        轮询结果经 `on_imu(sample, error)` 回到构造时注册的回调（GUI 侧用 Qt 信号
+        转到主线程）。只读查询：不写参数、不影响状态流，也不需要失能。
+        """
+        if enabled:
+            self._imu_live.set()
+        else:
+            self._imu_live.clear()
+
+    def _poll_imu(self, arm: Any, token: _RunToken) -> None:
+        """发一次 0x0F 查询并把 (sample, error) 交给回调。"""
+        from litetool import imu_io
+
+        sample = None
+        err: Optional[BaseException] = None
+        try:
+            sample = imu_io.read_imu(arm, timeout=0.15)
+        except BaseException as e:  # noqa: BLE001 - 回调要拿到错误而不是让线程死
+            err = e
+            if isinstance(e, imu_io.ImuUnsupportedError):
+                self._imu_live.clear()
+        if token.stop.is_set() or token is not self._token:
+            return
+        try:
+            self._on_imu(sample, err)
+        except Exception as e:  # noqa: BLE001 - GUI 回调失败不能拖垮所有者线程
+            self._log(i18n.tr("[WARN] IMU 实时回调失败: {err}", err=e))
+
     def emergency_now(self) -> tuple:
         """**插队**急停：GUI 线程直接写帧，不排队、不等 ACK。
 
@@ -476,6 +515,7 @@ class SdkWorker:
     # ================= 所有者线程 =================
     def _loop(self, token: _RunToken) -> None:
         silent_since: Optional[float] = None
+        last_imu_poll = float("-inf")
         while not token.stop.is_set():
             if token is not self._token:
                 # 这一代已被新的 open()/close() 取代。绝不能碰当前会话的
@@ -494,6 +534,11 @@ class SdkWorker:
                 self._run(*item, token=token)
                 silent_since = None
                 continue
+            if self._imu_live.is_set():
+                now = self._clock()
+                if now - last_imu_poll >= self._imu_live_interval:
+                    last_imu_poll = now
+                    self._poll_imu(arm, token)
             try:
                 # ⚠ 2.0 起 `get_state` 返回 `Msg(value, hz, timestamp)` 信封,
                 # 而**"取不到帧"这件事仍然只体现在 `.value is None`** (信封本身恒非 None)

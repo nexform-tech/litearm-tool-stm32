@@ -14,6 +14,7 @@
 """
 from __future__ import annotations
 
+import struct
 import time
 import types
 from typing import Optional
@@ -340,6 +341,38 @@ class FakeArm:
                           for gp in _C.GLOBAL_PARAMS for s in gp.subs}
         self.ff_scalar[(9, 0)] = 0x1BF        # ff_mask（只读扩展项）
         self.last_reset_reason = "normal"
+        # ---- 板载 IMU (0x0F/0x59) 替身 ----
+        self.imu_supported = True
+        self.imu_valid = True
+        self.imu_err = 0
+        self.imu_accel = (0.0, 0.0, 9.81)     # 正装水平：gravity_base = (0,0,-9.81)
+        self.imu_gyro = (0.0, 0.0, 0.0)
+        self.imu_temp_c = 35.0
+        self.imu_gravity_base = None          # None -> 按 -accel 推导
+        self.imu_tick_ms = 1000
+        self._imu_pending_query = None
+        self._pending_reject = None
+        self._pending_reply = None
+        # ---- 碰撞检测/接触保护 (0x16~0x1C) 替身 ----
+        from litetool import contact_io as _C
+        self.contact_supported = True
+        self.contact_configured = False
+        self.contact_config = _C.default_config()
+        self.contact_phase = _C.PHASE_DISABLED
+        self.contact_enabled = False
+        self.contact_latched = False
+        self.contact_hard_latched = False
+        self.contact_joint_mask = 0
+        self.contact_samples = 0
+        self.contact_residual = [0.0] * _C.NJOINTS
+        self.contact_peak = [0.0] * _C.NJOINTS
+        self.contact_mode_response = _C.RESPONSE_HOLD
+        self.contact_mode_level = 6
+        self.contact_mode_static = True
+        self.contact_mode_auto_clear = False
+        self.contact_mode_auto_clear_ms = 300
+        self.contact_warn_mask = 0
+        self.contact_resume_available = False
 
     # ---- 错误注入 ----
     def _maybe_raise(self):
@@ -394,6 +427,203 @@ class FakeArm:
         self.calls.append((label or cmd, payload))
         self._maybe_raise()
         self.frames.append((cmd, payload, True))
+
+    # ---- SDK 原始查询通道 (0x0F/0x59 等尚未有公开 getter 的命令) ----
+    def _write_query(self, cmd: int, payload: bytes = b""):
+        if self.write_error is not None:
+            raise self.write_error
+        self.frames.append((cmd, payload, False))
+        self._imu_pending_query = (cmd, bytes(payload))
+        self._pending_reply = None
+        if self._reject is not None:
+            err, self._reject = self._reject, None
+            self._pending_reject = err
+            return
+        if cmd in (0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C):
+            if not self.contact_supported:
+                self._pending_reply = ("ERR", bytes([cmd, 0x00]))
+            else:
+                self._pending_reply = self._handle_contact(cmd, bytes(payload))
+
+    def _contact_mode_obj(self):
+        from litetool import contact_io as C
+        scale = C.level_scale(self.contact_mode_level)
+        th = [v * scale for v in self.contact_config.threshold] \
+            if self.contact_mode_level > 0 else [0.0] * C.NJOINTS
+        hard = [v * scale for v in self.contact_config.hard_threshold] \
+            if self.contact_mode_level > 0 else [0.0] * C.NJOINTS
+        return C.ContactMode(
+            response=self.contact_mode_response,
+            level=self.contact_mode_level,
+            static_detect=self.contact_mode_static,
+            auto_clear=self.contact_mode_auto_clear,
+            auto_clear_ms=self.contact_mode_auto_clear_ms,
+            warn_mask=self.contact_warn_mask,
+            resume_flags=1 if self.contact_resume_available else 0,
+            threshold=th, hard_threshold=hard)
+
+    def _contact_state_obj(self):
+        from litetool import contact_io as C
+        return C.ContactState(
+            phase=self.contact_phase, enabled=self.contact_enabled,
+            latched=self.contact_latched,
+            hard_latched=self.contact_hard_latched,
+            joint_mask=self.contact_joint_mask,
+            calibration_samples=self.contact_samples,
+            residual=list(self.contact_residual), peak=list(self.contact_peak))
+
+    def _handle_contact(self, cmd: int, payload: bytes):
+        """与固件 usb_cmd.c/contact_guard.c 同形状的简化模型。"""
+        from litetool import contact_io as C
+        if cmd == C.CMD_SET_CONTACT_CONFIG:
+            try:
+                cfg = C.decode_contact_config(payload)
+            except (C.ContactProtocolError, ValueError):
+                return ("ERR", bytes([cmd, 0x02]))
+            if cfg.enabled and self.contact_latched:
+                return ("ERR", bytes([cmd, 0x06]))
+            self.contact_config = cfg
+            self.contact_configured = True
+            active = cfg.enabled and self.contact_mode_level > 0
+            if not active:
+                self.contact_phase = C.PHASE_DISABLED
+                self.contact_enabled = False
+                self.contact_latched = False
+                self.contact_hard_latched = False
+                self.contact_joint_mask = 0
+                self.contact_samples = 0
+            elif self.enabled:
+                self.contact_phase = C.PHASE_ARMED
+                self.contact_enabled = True
+                self.contact_samples = 200
+            else:
+                self.contact_phase = C.PHASE_NEEDS_CALIBRATION
+                self.contact_enabled = True
+                self.contact_samples = 0
+            return ("ACK", bytes([cmd]))
+        if cmd == C.CMD_CONTACT_CALIBRATE:
+            if not self.contact_configured:
+                return ("ERR", bytes([cmd, 0x07]))
+            if self.contact_latched:
+                return ("ERR", bytes([cmd, 0x06]))
+            if not self.enabled:
+                return ("ERR", bytes([cmd, 0x03]))
+            if self._zg:
+                return ("ERR", bytes([cmd, 0x06]))
+            if not (self.contact_config.enabled and self.contact_mode_level > 0):
+                return ("ERR", bytes([cmd, 0x02]))
+            self.contact_phase = C.PHASE_ARMED
+            self.contact_enabled = True
+            self.contact_latched = False
+            self.contact_hard_latched = False
+            self.contact_joint_mask = 0
+            self.contact_samples = 200
+            return ("ACK", bytes([cmd]))
+        if cmd == C.CMD_CLEAR_CONTACT:
+            if not self.contact_latched:
+                return ("ACK", bytes([cmd]))
+            self.contact_latched = False
+            self.contact_hard_latched = False
+            self.contact_joint_mask = 0
+            active = self.contact_config.enabled and self.contact_mode_level > 0
+            if active and self.enabled:
+                self.contact_phase = C.PHASE_ARMED
+                self.contact_enabled = True
+                self.contact_samples = 200
+            else:
+                self.contact_phase = (C.PHASE_NEEDS_CALIBRATION if active
+                                      else C.PHASE_DISABLED)
+                self.contact_enabled = active
+                self.contact_samples = 0
+            return ("ACK", bytes([cmd]))
+        if cmd == C.CMD_GET_CONTACT_STATE:
+            return ("RSP", C.encode_contact_state(self._contact_state_obj()))
+        if cmd == C.CMD_SET_CONTACT_MODE:
+            if len(payload) != 5:
+                return ("ERR", bytes([cmd, 0x01]))
+            response, level, flags, ms = struct.unpack("<3BH", payload)
+            if response > 2 or level > 8 or (flags & ~0x03) or (
+                    (flags & 0x02) and not (100 <= ms <= 60000)):
+                return ("ERR", bytes([cmd, 0x02]))
+            if self.contact_latched:
+                return ("ERR", bytes([cmd, 0x06]))
+            self.contact_mode_response = int(response)
+            self.contact_mode_level = int(level)
+            self.contact_mode_static = bool(flags & 0x01)
+            self.contact_mode_auto_clear = bool(flags & 0x02)
+            self.contact_mode_auto_clear_ms = int(ms)
+            active = self.contact_config.enabled and level > 0
+            if not active:
+                self.contact_phase = C.PHASE_DISABLED
+                self.contact_enabled = False
+            elif self.contact_phase == C.PHASE_DISABLED:
+                self.contact_phase = C.PHASE_NEEDS_CALIBRATION
+                self.contact_enabled = True
+            if (active and self.contact_phase == C.PHASE_NEEDS_CALIBRATION
+                    and self.enabled and self.contact_configured):
+                self.contact_phase = C.PHASE_ARMED
+                self.contact_samples = 200
+            return ("ACK", bytes([cmd]))
+        if cmd == C.CMD_GET_CONTACT_MODE:
+            return ("RSP", C.encode_contact_mode_reply(self._contact_mode_obj()))
+        if cmd == C.CMD_CONTACT_RESUME:
+            if not self.enabled:
+                return ("ERR", bytes([cmd, 0x03]))
+            if self.contact_phase != C.PHASE_ARMED or self.contact_latched:
+                return ("ERR", bytes([cmd, 0x04]))
+            if not self.contact_resume_available:
+                return ("ERR", bytes([cmd, 0x05]))
+            self.contact_resume_available = False
+            return ("ACK", bytes([cmd]))
+        return ("ERR", bytes([cmd, 0x00]))
+
+    def _require(self):
+        return self
+
+    def expect(self, want: int, timeout: float, cmdlabel: str,
+               raise_on_err: bool = True, echo_cmd=None,
+               err_waits_for_ack: bool = False):
+        cmd, _payload = self._imu_pending_query or (None, b"")
+        if self._pending_reject is not None:
+            err, self._pending_reject = self._pending_reject, None
+            if raise_on_err:
+                raise err
+            return ("ERR", bytes([int(getattr(err, "cmd", 0) or 0) & 0xFF,
+                                  int(getattr(err, "code", 0) or 0) & 0xFF]))
+        if self._pending_reply is not None:
+            kind, pl = self._pending_reply
+            self._pending_reply = None
+            if kind == "ERR":
+                code = int(pl[1]) if len(pl) >= 2 else 0xFF
+                if raise_on_err:
+                    raise pa.CommandRejectedError(
+                        "固件拒绝", cmd=int(cmd or 0), code=code)
+                return ("ERR", pl)
+            return (kind, pl)
+        if cmd == 0x0F and want == 0x59:
+            if not self.imu_supported:
+                if raise_on_err:
+                    raise pa.CommandRejectedError("固件无此命令", cmd=0x0F, code=0x00)
+                return ("ERR", bytes([0x0F, 0x00]))
+            tick = self.imu_tick_ms
+            self.imu_tick_ms += 10
+            acc = tuple(float(x) for x in self.imu_accel)
+            gyr = tuple(float(x) for x in self.imu_gyro)
+            grav = self.imu_gravity_base
+            if grav is None:
+                grav = tuple(-x for x in acc)
+            import struct
+            out = bytearray(47)
+            out[0] = 0x59
+            out[1] = 1 if self.imu_valid else 0
+            out[2] = int(self.imu_err) & 0xFF
+            struct.pack_into("<I", out, 3, tick & 0xFFFFFFFF)
+            struct.pack_into("<3f", out, 7, *acc)
+            struct.pack_into("<3f", out, 19, *gyr)
+            struct.pack_into("<f", out, 31, float(self.imu_temp_c))
+            struct.pack_into("<3f", out, 35, *grav)
+            return ("RSP", bytes(out))
+        raise pa.MotionTimeoutError(f"{cmdlabel} 无应答(超时 {timeout:.1f}s)")
 
     def enable(self, attempts: int = 12):
         self.enabled = True

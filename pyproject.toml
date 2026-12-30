@@ -10,7 +10,9 @@ dependencies = [
     # "超时/无应答" —— 症状与真故障无法区分。
     "litearm-python>=2.4.0",
     "pyserial>=3.5",
-    "PyQt5>=5.15",
+    # [2026-12-30] 钉 5.15.11：5.15.12/5.15.13 的 QApplication(argv) 存在
+    # argv 生命周期回归，创建新顶层窗口（下拉框/对话框/tooltip）时 SIGSEGV。
+    "PyQt5==5.15.11",
     "pyqtgraph>=0.13",
     "PyOpenGL>=3.1",
     "numpy>=1.21",

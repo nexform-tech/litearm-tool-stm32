@@ -60,15 +60,17 @@ VPY="$BUILD_VENV/bin/python"
 say "2/6 装 SDK (非可编辑) + 运行期依赖 + PyInstaller"
 "$VPY" -m pip install -q --upgrade pip
 "$VPY" -m pip install -q "$SDK_SRC"
-"$VPY" -m pip install -q "PyQt5>=5.15" "pyqtgraph>=0.13" "PyOpenGL>=3.1" \
-                           "numpy>=1.21" "PyYAML>=6.0" "pyserial>=3.5" \
-                           "pyusb>=1.2" "libusb-package>=1.0" pyinstaller
+"$VPY" -m pip install -q -r "$ROOT/requirements.txt" pyinstaller
 "$VPY" - <<'PY'
 import sys
 import PyQt5.QtCore as c, pyqtgraph, numpy, yaml, serial, litearm as s
-print(f"  Python {sys.version.split()[0]} | PyQt5 {c.QT_VERSION_STR} | "
-      f"pyqtgraph {pyqtgraph.__version__} | numpy {numpy.__version__} | "
-      f"SDK {getattr(s, '__version__', '?')}")
+print(f"  Python {sys.version.split()[0]} | PyQt5 {c.PYQT_VERSION_STR} | "
+      f"Qt {c.qVersion()} | pyqtgraph {pyqtgraph.__version__} | "
+      f"numpy {numpy.__version__} | SDK {getattr(s, '__version__', '?')}")
+# PyQt5 5.15.12/5.15.13 的 argv 生命周期回归会让新顶层窗口 SIGSEGV；
+# requirements.txt 已钉 5.15.11，这里再兜一道，防止旧构建缓存绕过约束。
+assert c.PYQT_VERSION_STR == "5.15.11", \
+    f"PyQt5 版本异常: {c.PYQT_VERSION_STR}（必须 5.15.11，见 requirements.txt 注释）"
 PY
 
 say "3/6 在构建环境里跑全量测试 (证明这个环境是完备的, 再冻结它)"

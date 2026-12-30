@@ -62,3 +62,16 @@ def test_deb_contains_the_launcher_desktop_entry_and_udev_rule(tmp_path):
     info = _run("dpkg-deb", "--info", str(deb)).stdout
     assert "Package: litearm-tool-stm32" in info
     assert "Version: 1.2.3" in info
+
+
+def test_pyqt5_is_pinned_to_a_build_without_the_argv_split_crash():
+    """PyQt5 5.15.12/5.15.13 有 argv 生命周期回归，新顶层窗口会 SIGSEGV。"""
+    for name in ("requirements.txt", "pyproject.toml"):
+        text = (ROOT / name).read_text(encoding="utf-8")
+        assert "PyQt5==5.15.11" in text, name
+        assert "PyQt5>=5.15" not in text, name
+    # Linux 打包脚本统一读 requirements.txt，避免硬编码清单再次漂移。
+    build = (ROOT / "packaging" / "build.sh").read_text(encoding="utf-8")
+    assert "-r \"$ROOT/requirements.txt\"" in build
+    assert "PyQt5>=5.15" not in build
+

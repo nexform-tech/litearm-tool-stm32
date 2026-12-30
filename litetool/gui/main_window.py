@@ -20,6 +20,7 @@ from PyQt5.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame,
 
 import litearm as pa
 
+from litetool import aging
 from litetool import checks
 from litetool import contact_calib
 from litetool import contact_io
@@ -36,6 +37,7 @@ from litetool.gui.i18n_ui import TrButton, TrCheckBox, TrLabel, tr_tooltip
 from litetool.gui.prefs import UiPreferences
 from litetool.gui.pages.capture_page import CapturePage
 from litetool.gui.pages.activation_page import ActivationPage
+from litetool.gui.pages.aging_page import AgingPage
 from litetool.gui.pages.cart_page import CartPage
 from litetool.gui.pages.contact_page import ContactPage
 from litetool.gui.pages.contact_calib_page import ContactCalibPage
@@ -229,6 +231,9 @@ class MainWindow(QMainWindow):
         self.pages["machine"].set_speed_percent(self._speed_percent)
         self._add_page("fault", "故障", "当前故障/原因/处置/事件历史/诊断包",
                        FaultPage())
+        self._add_page("aging", "老化测试",
+                       "空载老化：回放老化轨迹，监控线圈温度/故障，结束回零",
+                       AgingPage())
         self._add_page("contact", "碰撞检测",
                        "接触保护（0x16~0x1C）：阈值/模式/标定/清除/恢复",
                        ContactPage())
@@ -318,7 +323,7 @@ class MainWindow(QMainWindow):
         return self.stack.currentWidget().widget()
 
     _GROUPS = {"监视": ("overview", "scene", "capture", "log"),
-               "操作": ("machine", "fault", "contact", "contact_calib",
+               "操作": ("machine", "fault", "aging", "contact", "contact_calib",
                         "joint", "cart", "zerog", "gripper"),
                # ⚠ 新页 key 必须登记在这里: `_group_for` 用的是无默认值的 next(),
                # 漏登记会在 __init__ 期间抛 StopIteration -> 崩启动。
@@ -361,6 +366,10 @@ class MainWindow(QMainWindow):
             lambda m, **kw: self._log(m, **{**kw, "category": "contact"}))
         calib.set_submit(self._submit)
         calib.start_req.connect(self._on_contact_calib_start)
+        aging_page = self.pages["aging"]
+        aging_page.set_log(
+            lambda m, **kw: self._log(m, **{**kw, "category": "aging"}))
+        aging_page.start_req.connect(self._on_aging_start)
         j.movej.connect(self._on_movej)
         j.movej_takeover.connect(lambda qs: self._on_movej(qs, supersede=True))
         j.move_js.connect(self._on_move_js)
@@ -498,8 +507,9 @@ class MainWindow(QMainWindow):
             return
         superseded = isinstance(getattr(res, "error", None),
                                 getattr(pa, "MotionSupersededError", ()))
+        cancelled = isinstance(getattr(res, "error", None), aging.AgingCancelled)
         err = None
-        if not res.ok and not superseded:
+        if not res.ok and not superseded and not cancelled:
             self._last_exc = res.error
             self._last_fault_axis = None
             self._render_last_error()
@@ -509,6 +519,10 @@ class MainWindow(QMainWindow):
             # 被新的运动接管不是故障：规划按预期作废，别把红框留给用户。
             event, text = "command.superseded", i18n.tr(
                 "[WARN] {text}（已被新的运动接管）", text=res.text)
+        elif cancelled:
+            # 用户主动取消（如老化停止）不是故障，不点亮顶栏错误红框。
+            event, text = "command.cancelled", i18n.tr(
+                "[INFO] {name} 已取消", name=res.name)
         else:
             event, text = "command.failed", i18n.tr("[ERR] {text}", text=res.text)
         self._log(text, category="command", event=event,
@@ -620,6 +634,7 @@ class MainWindow(QMainWindow):
 
     def _disconnect(self):
         self._cancel_contact_calib()
+        self._cancel_aging()
         self.worker.close()
         self._apply_online(False, i18n.tr("已断开"))
         self._log(i18n.tr("[INFO] 已断开（用户操作）"), category="session",
@@ -743,6 +758,7 @@ class MainWindow(QMainWindow):
             return
         if not checked:
             self._cancel_contact_calib()
+            self._cancel_aging()
         self._set_armed(bool(checked))
         self._log(i18n.tr("[WARN] 运动控制已解锁") if checked
                   else i18n.tr("[INFO] 运动控制已锁定"))
@@ -750,13 +766,14 @@ class MainWindow(QMainWindow):
     def _set_armed(self, on: bool):
         self._armed = on
         for key in ("machine", "joint", "cart", "zerog", "contact",
-                    "contact_calib"):
+                    "contact_calib", "aging"):
             page = self.pages[key]
             page.set_fault_blocked(self._fault_blocked)
             page.set_armed(on)
 
     def _relock(self, reason: str):
         self._cancel_contact_calib()
+        self._cancel_aging()
         was = self.unlock_cb.isChecked()
         if was:
             self.unlock_cb.blockSignals(True)
@@ -774,6 +791,15 @@ class MainWindow(QMainWindow):
         calib = pages.get("contact_calib")
         if calib is not None:
             calib.cancel_running()
+
+    def _cancel_aging(self):
+        """请求取消正在运行的老化（急停/失锁/断线/关闭前）。"""
+        pages = getattr(self, "pages", None)
+        if not pages:
+            return
+        page = pages.get("aging")
+        if page is not None:
+            page.cancel_running()
 
     # ================= 运动闸门（唯一收口） =================
     def _motion_denied(self, op: str, *, check_speed: bool = True) -> bool:
@@ -817,6 +843,7 @@ class MainWindow(QMainWindow):
             ok, why = False, str(e)
         # 收掉零重力保活 + 丢弃排队任务 —— 急停的语义是"停下"，不是"先做完手上的"
         self._cancel_contact_calib()
+        self._cancel_aging()
         dropped = self.worker.drop_pending()
         zg_err = self.worker.stop_zero_g_now()
         self._relock(i18n.tr("急停"))
@@ -910,6 +937,7 @@ class MainWindow(QMainWindow):
         self.pages["fault"].update_from(st, self._fault_detail)
         self.pages["contact"].update_from(st)
         self.pages["contact_calib"].update_from(st)
+        self.pages["aging"].update_from(st)
         # 事件历史：只记**新出现**的 (轴, 原因)；清故障后快照随之清空
         detail = self._fault_detail
         cur = set(getattr(detail, "fault_reasons", []) or []) if detail else \
@@ -972,15 +1000,14 @@ class MainWindow(QMainWindow):
 
     def _apply_busy(self):
         busy = self.worker.busy
-        for key in ("machine", "joint", "cart", "zerog", "capture", "diag"):
+        for key in ("machine", "joint", "cart", "zerog", "capture", "diag",
+                    "contact", "contact_calib", "aging"):
             page = self.pages[key]
             if hasattr(page, "set_busy"):
                 page.set_busy(busy)
         self.pages["params"].set_busy(busy)
         self.pages["motion"].set_busy(busy)
         self.pages["install"].set_busy(busy)
-        self.pages["contact"].set_busy(busy)
-        self.pages["contact_calib"].set_busy(busy)
 
     def _tick_plot(self):
         self.pages["overview"].refresh_plot(self.worker.model)
@@ -1010,6 +1037,34 @@ class MainWindow(QMainWindow):
         elif name == "disable":
             self._submit(i18n.tr("失能 disable"), lambda arm: arm.disable(),
                          self._after_disabled)
+
+    # ================= 老化测试（会持续动臂，走运动闸门） =================
+    def _on_aging_start(self, params):
+        page = self.pages["aging"]
+        op = i18n.tr("空载老化")
+        if self._motion_denied(op):
+            page.start_denied(i18n.tr("未通过运动解锁/速度/故障门禁"))
+            return
+        st = self.worker.state
+        n_joints = len(getattr(st, "joints", []) or []) if st is not None else 0
+        if st is None or n_joints < aging.DOF \
+                or not bool(getattr(st, "enabled", False)) \
+                or int(getattr(st, "joint_fault", 0) or 0) != 0 \
+                or getattr(st, "mode_name", "") in ("EMERGENCY", "ZERO_G"):
+            reason = i18n.tr("老化轨迹需要 {n} 关节（当前 {got}）",
+                             n=aging.DOF, got=n_joints) \
+                if st is not None and n_joints < aging.DOF \
+                else i18n.tr("需已使能、无关节故障且不在急停/零重力模式")
+            page.start_denied(reason)
+            self._log(i18n.tr("[WARN] 拒绝 {op} — {reason}", op=op, reason=reason),
+                      category="aging")
+            return
+        runner = aging.AgingRunner(
+            params, progress=page.on_aging_progress,
+            move_speed=self._global_speed,
+            global_speed=self._global_speed)
+        page.mark_started(runner)
+        self._submit(op, lambda arm: runner.run(arm), page.on_aging_done)
 
     # ================= 碰撞检测恢复（会动臂，走运动闸门） =================
     def _on_contact_resume(self):
@@ -1605,6 +1660,7 @@ class MainWindow(QMainWindow):
         self._timer.stop()
         self._ptimer.stop()
         self._cancel_contact_calib()
+        self._cancel_aging()
         try:
             self.pages["gripper"].shutdown()
         except Exception:  # noqa: BLE001 - 退出不该被夹爪卡住

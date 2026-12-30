@@ -266,15 +266,12 @@ Mesa 软件渲染：帧率低一些，但不需要桌面 OpenGL 驱动。
 
 **发布产物。** 每次新 tag 的 release 工作流会构建并附上：
 
-- `litearm-tool-stm32-<版本>-linux-x86_64.tar.gz` —— 便携的 onedir 包；
-- `litearm-tool-stm32_<版本>_amd64.deb` —— 同一份 bundle 装到 `/opt`，外加桌面项和一条 udev
-  规则：机械臂 CDC 与 STM32 DFU bootloader 都用 `uaccess` 授权给桌面用户，不用加 `dialout`、
-  不用重新登录；
+- `litearm-tool-stm32-<版本>-linux-x86_64.tar.gz` —— 便携的 onedir 包（不构建、不发布 `.deb`）；
 - `litearm-tool-stm32-<版本>-windows-x86_64.zip` —— Windows onedir 包；
 - 每个产物一个 `.sha256` 旁文件。
 
-打包 job 先跑离线测试再冻结，然后在构建机上安装并启动 `.deb` 做冒烟。Linux 包在 Ubuntu
-22.04 上构建，glibc 下限 2.35，`.deb` 里声明了这个下限。
+打包 job 先跑离线测试再冻结，然后在构建机上启动 Linux bundle 做冒烟。Linux 包在 Ubuntu
+22.04 上构建，glibc 下限 2.35。
 
 ## 代码组织
 

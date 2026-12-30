@@ -40,7 +40,7 @@ acceptance on a real arm, gripper, DFU board and Windows CDC.
 | Chinese / English UI | Yes | Chinese + English; live switch, system default, persisted per machine | Delivered, PR #40 |
 | Light / dark theme | Yes | Dark only | Not migrated; add on request |
 | Windows build | Yes (exe) | PyInstaller onedir; tag releases build Linux and Windows bundles | Delivered, PR #29/#35/#36 (real CDC/DFU acceptance pending; Windows/OpenGL verified, including software-GL fallback) |
-| Release artifacts | Studio desktop build | Every tag attaches Linux tar.gz + `.deb` + Windows zip with `.sha256` sidecars | Delivered, PR #35/#36 |
+| Release artifacts | Studio desktop build | Every tag attaches Linux tar.gz + Windows zip with `.sha256` sidecars | Delivered, PR #35/#36 |
 | Joint zero-offset calibration | Not a studio feature (`zeroJoints` = firmware home) | None | New scope, issue #20; firmware command IDs unassigned |
 
 ## Migration boundaries
@@ -87,5 +87,5 @@ PowerShell BOM. Issues #3 and #16 are delivered by #17 — do not open a second 
 | --- | --- |
 | Core flows: connect, control, state/plot, logs, settings | Capability map above; pages and tests in this repository |
 | Reuse transport, protocol, state chain; key behavior tested | Single-owner `SdkWorker`; offline suites for the state hook, safety gates, logs and jog math |
-| Packaged build starts and connects on the target platform | Every tag builds the Linux tar.gz/.deb and the Windows zip with checksums (PR #35); real CDC/DFU acceptance remains |
+| Packaged build starts and connects on the target platform | Every tag builds the Linux tar.gz and the Windows zip with checksums (PR #35); real CDC/DFU acceptance remains |
 | Capability comparison and migration boundaries documented | This document |

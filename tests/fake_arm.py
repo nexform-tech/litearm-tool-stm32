@@ -378,6 +378,15 @@ class FakeArm:
         self.contact_warn_mask = 0
         self.contact_resume_available = False
         self._raw_move_q = None
+        # ---- 关节阻抗 / joint_follow (0x1E/0x1F/0x29/0x08) 替身 ----
+        from litetool import impedance_io as _I
+        self.impedance_supported = True
+        self.impedance_opt_in = False
+        self.impedance_config = _I.ImpedanceConfig()
+        self.jf_state_active = False
+        self.jf_contact_mask = 0
+        self.jf_recover_mask = 0
+        self.jf_phase = [0] * _I.NJOINTS
 
     # ---- 错误注入 ----
     def _maybe_raise(self):
@@ -456,6 +465,12 @@ class FakeArm:
             else:
                 self._pending_reply = self._handle_contact(cmd, bytes(payload))
             return
+        if cmd in (0x1E, 0x1F, 0x29):
+            if not self.impedance_supported:
+                self._pending_reply = ("ERR", bytes([cmd, 0x00]))
+            else:
+                self._pending_reply = self._handle_impedance(cmd, bytes(payload))
+            return
         if cmd == 0x01:                      # 标定工具的原始 MoveJ
             if len(payload) < 32:
                 self._pending_reply = ("ERR", bytes([cmd, 0x01]))
@@ -464,6 +479,41 @@ class FakeArm:
                 self._raw_move_q = list(vals[:7])
                 self.calls.append(("raw_movej", (self._raw_move_q, vals[7])))
                 self._pending_reply = ("ACK", bytes([cmd]))
+
+    def _handle_impedance(self, cmd: int, payload: bytes):
+        """固件 0x1E/0x1F/0x29 的简化模型（与 usb_cmd.c/control_loop.c 同形状）。"""
+        from litetool import impedance_io as _I
+        if cmd == _I.CMD_SET_IMPEDANCE_CONFIG:
+            if len(payload) < _I.CONFIG_PAYLOAD_LEN:
+                return ("ERR", bytes([cmd, 0x01]))
+            try:
+                cfg = _I.decode_impedance_config(payload[:_I.CONFIG_PAYLOAD_LEN])
+            except (_I.ImpedanceProtocolError, ValueError):
+                return ("ERR", bytes([cmd, 0x02]))
+            for i in range(_I.NJOINTS):
+                if float(cfg.tau_contact[i]) > float(self.params.tau_max[i]):
+                    return ("ERR", bytes([cmd, 0x02]))
+            self.impedance_config = cfg
+            self.impedance_opt_in = True
+            return ("ACK", bytes([cmd]))
+        if cmd == _I.CMD_GET_IMPEDANCE_CONFIG:
+            if payload:
+                return ("ERR", bytes([cmd, 0x01]))
+            try:
+                return ("RSP", _I.encode_impedance_config(self.impedance_config))
+            except ValueError:
+                return ("ERR", bytes([cmd, 0x02]))
+        if cmd == _I.CMD_GET_JOINT_FOLLOW_STATE:
+            if payload:
+                return ("ERR", bytes([cmd, 0x01]))
+            st = _I.JointFollowState(
+                active=bool(self.jf_state_active),
+                opt_in=bool(self.impedance_opt_in),
+                contact_mask=int(self.jf_contact_mask),
+                recover_mask=int(self.jf_recover_mask),
+                phase=list(self.jf_phase))
+            return ("RSP", _I.encode_joint_follow_state(st))
+        return ("ERR", bytes([cmd, 0x00]))
 
     def _contact_mode_obj(self):
         from litetool import contact_io as C
@@ -670,6 +720,7 @@ class FakeArm:
     def movej(self, q, speed=1.0):
         self.calls.append(("movej", (list(q), speed)))
         self._maybe_raise()
+        self.jf_state_active = False
         # ⚠ `move_*`/`home` 是**动作结果**, 真 SDK **不**包信封 (返回裸 `RobotState`)
         # —— 替身照抄这条, 别顺手把它们也包起来。
         return self.get_state(refresh=True).value
@@ -692,6 +743,12 @@ class FakeArm:
     def move_js(self, q, dq=None, tau_ff=None):
         self.calls.append(("move_js", (list(q), dq, tau_ff)))
         self._maybe_raise()
+
+    def joint_follow(self, q, dq, kp, kd):
+        self.calls.append(("joint_follow", (list(q), list(dq), list(kp), list(kd))))
+        self._maybe_raise()
+        if self.impedance_opt_in and self.enabled:
+            self.jf_state_active = True
 
     def send_mit(self, idx, q, dq, kp, kd, tau):
         self.calls.append(("send_mit", (idx, q, dq, kp, kd, tau)))

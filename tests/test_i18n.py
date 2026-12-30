@@ -42,6 +42,8 @@ COVERAGE = [
     "litetool/contact_io.py",
     "litetool/contact_calib.py",
     "litetool/aging.py",
+    "litetool/impedance_io.py",
+    "litetool/impedance.py",
     "litetool/model_io.py",
     "litetool/hyy_config.py",
     "litetool/dfu/job.py",

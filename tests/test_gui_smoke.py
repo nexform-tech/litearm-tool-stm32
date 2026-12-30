@@ -15,10 +15,10 @@ pytest.importorskip("numpy")
 from litetool import settings as settings_mod                 # noqa: E402
 from tests.fake_arm import make_state                         # noqa: E402
 
-PAGE_KEYS = ("overview", "scene", "capture", "log", "machine", "fault", "contact",
-             "contact_calib", "joint", "cart", "zerog", "gripper", "params",
-             "motion", "install", "activation", "firmware", "guide", "diag",
-             "settings")
+PAGE_KEYS = ("overview", "scene", "capture", "log", "machine", "fault", "aging",
+             "contact", "contact_calib", "joint", "cart", "zerog", "gripper",
+             "params", "motion", "install", "activation", "firmware", "guide",
+             "diag", "settings")
 
 
 def _win():

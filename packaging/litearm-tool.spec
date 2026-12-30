@@ -76,7 +76,8 @@ a = Analysis(
     pathex=[str(ROOT)],                          # 让 litetool 从**工作树**里取
     binaries=_grip_bins + LIBUSB_BINARIES,
     datas=[(str(ROOT / "config.yaml"), "."),
-           (str(ROOT / "assets" / "description"), "assets/description")] + _grip_datas + LIBUSB_DATAS,
+           (str(ROOT / "assets" / "description"), "assets/description"),
+           (str(ROOT / "assets" / "trajectories"), "assets/trajectories")] + _grip_datas + LIBUSB_DATAS,
     hiddenimports=[
         # 串口枚举靠 pyserial 的运行时后端, 静态分析看不到
         "serial.tools.list_ports",

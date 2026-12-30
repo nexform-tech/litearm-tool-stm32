@@ -343,6 +343,8 @@ class FakeArm:
             self.ff_scalar[(6, _sub)] = _val
         self.ff_scalar[(9, 0)] = 0x1BF        # ff_mask（只读扩展项）
         self.last_reset_reason = "normal"
+        #: 老化测试用: None -> 默认 36°C; 数字/序列可注入逐关节 t_coil
+        self.temp_coil = None
         # ---- 板载 IMU (0x0F/0x59) 替身 ----
         self.imu_supported = True
         self.imu_valid = True
@@ -411,6 +413,11 @@ class FakeArm:
             q = list(self._raw_move_q) if self._raw_move_q is not None else None
             st = make_state(self.n, self._seq, q=q)
             self._a.state = st
+        if self.temp_coil is not None and getattr(st, "joints", None):
+            vals = self.temp_coil if isinstance(self.temp_coil, (list, tuple)) \
+                else [float(self.temp_coil)] * len(st.joints)
+            for joint, val in zip(st.joints, vals):
+                joint.t_coil = float(val)
         self._a._on_status(b"")           # 真实 SDK 里由 _read_status 调用
         return _msg(st)
 

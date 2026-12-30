@@ -21,6 +21,7 @@ from PyQt5.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame,
 import litearm as pa
 
 from litetool import checks
+from litetool import contact_calib
 from litetool import contact_io
 from litetool import dfu
 from litetool import i18n
@@ -37,6 +38,7 @@ from litetool.gui.pages.capture_page import CapturePage
 from litetool.gui.pages.activation_page import ActivationPage
 from litetool.gui.pages.cart_page import CartPage
 from litetool.gui.pages.contact_page import ContactPage
+from litetool.gui.pages.contact_calib_page import ContactCalibPage
 from litetool.gui.pages.diag_page import DiagPage
 from litetool.gui.pages.fault_page import FaultPage
 from litetool.gui.pages.firmware_page import FirmwarePage
@@ -230,6 +232,9 @@ class MainWindow(QMainWindow):
         self._add_page("contact", "碰撞检测",
                        "接触保护（0x16~0x1C）：阈值/模式/标定/清除/恢复",
                        ContactPage())
+        self._add_page("contact_calib", "碰撞标定",
+                       "多速度档位阈值标定：预览计划 / 采样 / 建议值",
+                       ContactCalibPage())
         self._add_page("joint", "关节", "movej / move_js / move_mit",
                        JointPage(self._settings))
         self._add_page("cart", "笛卡尔", "get_tcp / ik / move_p",
@@ -313,7 +318,8 @@ class MainWindow(QMainWindow):
         return self.stack.currentWidget().widget()
 
     _GROUPS = {"监视": ("overview", "scene", "capture", "log"),
-               "操作": ("machine", "fault", "contact", "joint", "cart", "zerog", "gripper"),
+               "操作": ("machine", "fault", "contact", "contact_calib",
+                        "joint", "cart", "zerog", "gripper"),
                # ⚠ 新页 key 必须登记在这里: `_group_for` 用的是无默认值的 next(),
                # 漏登记会在 __init__ 期间抛 StopIteration -> 崩启动。
                "参数": ("params", "motion", "install", "activation", "firmware",
@@ -350,6 +356,11 @@ class MainWindow(QMainWindow):
             lambda m, **kw: self._log(m, **{**kw, "category": "contact"}))
         contact.set_submit(self._submit)
         contact.resume_req.connect(self._on_contact_resume)
+        calib = self.pages["contact_calib"]
+        calib.set_log(
+            lambda m, **kw: self._log(m, **{**kw, "category": "contact"}))
+        calib.set_submit(self._submit)
+        calib.start_req.connect(self._on_contact_calib_start)
         j.movej.connect(self._on_movej)
         j.movej_takeover.connect(lambda qs: self._on_movej(qs, supersede=True))
         j.move_js.connect(self._on_move_js)
@@ -608,6 +619,7 @@ class MainWindow(QMainWindow):
             self.btn_conn.setEnabled(not self._upgrading)
 
     def _disconnect(self):
+        self._cancel_contact_calib()
         self.worker.close()
         self._apply_online(False, i18n.tr("已断开"))
         self._log(i18n.tr("[INFO] 已断开（用户操作）"), category="session",
@@ -729,18 +741,22 @@ class MainWindow(QMainWindow):
             self._log(i18n.tr("[WARN] 未连接，解锁无效"))
             self.unlock_cb.setChecked(False)
             return
+        if not checked:
+            self._cancel_contact_calib()
         self._set_armed(bool(checked))
         self._log(i18n.tr("[WARN] 运动控制已解锁") if checked
                   else i18n.tr("[INFO] 运动控制已锁定"))
 
     def _set_armed(self, on: bool):
         self._armed = on
-        for key in ("machine", "joint", "cart", "zerog", "contact"):
+        for key in ("machine", "joint", "cart", "zerog", "contact",
+                    "contact_calib"):
             page = self.pages[key]
             page.set_fault_blocked(self._fault_blocked)
             page.set_armed(on)
 
     def _relock(self, reason: str):
+        self._cancel_contact_calib()
         was = self.unlock_cb.isChecked()
         if was:
             self.unlock_cb.blockSignals(True)
@@ -749,6 +765,15 @@ class MainWindow(QMainWindow):
         self._set_armed(False)
         if reason and was:          # 没解锁过就别报"已锁定"——启动那一下会误导
             self._log(i18n.tr("[WARN] 运动控制已锁定 — {reason}", reason=reason))
+
+    def _cancel_contact_calib(self):
+        """请求取消正在运行的碰撞标定（急停/失锁/断线/关闭前）。"""
+        pages = getattr(self, "pages", None)
+        if not pages:
+            return
+        calib = pages.get("contact_calib")
+        if calib is not None:
+            calib.cancel_running()
 
     # ================= 运动闸门（唯一收口） =================
     def _motion_denied(self, op: str, *, check_speed: bool = True) -> bool:
@@ -791,6 +816,7 @@ class MainWindow(QMainWindow):
         except Exception as e:  # noqa: BLE001 - 连异常也必须走"未发出"分支
             ok, why = False, str(e)
         # 收掉零重力保活 + 丢弃排队任务 —— 急停的语义是"停下"，不是"先做完手上的"
+        self._cancel_contact_calib()
         dropped = self.worker.drop_pending()
         zg_err = self.worker.stop_zero_g_now()
         self._relock(i18n.tr("急停"))
@@ -883,6 +909,7 @@ class MainWindow(QMainWindow):
         self._sync_fault_detail(st)
         self.pages["fault"].update_from(st, self._fault_detail)
         self.pages["contact"].update_from(st)
+        self.pages["contact_calib"].update_from(st)
         # 事件历史：只记**新出现**的 (轴, 原因)；清故障后快照随之清空
         detail = self._fault_detail
         cur = set(getattr(detail, "fault_reasons", []) or []) if detail else \
@@ -953,6 +980,7 @@ class MainWindow(QMainWindow):
         self.pages["motion"].set_busy(busy)
         self.pages["install"].set_busy(busy)
         self.pages["contact"].set_busy(busy)
+        self.pages["contact_calib"].set_busy(busy)
 
     def _tick_plot(self):
         self.pages["overview"].refresh_plot(self.worker.model)
@@ -993,6 +1021,37 @@ class MainWindow(QMainWindow):
         page.mark_busy(what)
         self._submit(op, lambda arm: contact_io.resume_contact(arm),
                      lambda res: page.on_resume_done(res, what))
+
+    def _on_contact_calib_start(self, params):
+        page = self.pages["contact_calib"]
+        op = i18n.tr("碰撞阈值标定")
+        if self._motion_denied(op):
+            page.calib_denied(i18n.tr("未通过运动解锁/速度/故障门禁"))
+            return
+        need = max((float(s) for s in getattr(params, "speeds", [])), default=0.0)
+        if self._speed_percent / 100.0 + 1e-9 < need:
+            reason = i18n.tr(
+                "全局速度 {percent}% 低于标定最高档位 {need:g}%，"
+                "请先在整机页把速度调到至少 {need_pct:g}%",
+                percent=int(self._speed_percent), need=need,
+                need_pct=need * 100.0)
+            page.calib_denied(reason)
+            self._log(i18n.tr("[WARN] 拒绝 {op} — {reason}", op=op, reason=reason),
+                      category="contact")
+            return
+        st = self.worker.state
+        if st is None or not bool(getattr(st, "enabled", False)) \
+                or int(getattr(st, "joint_fault", 0) or 0) != 0 \
+                or getattr(st, "mode_name", "") in ("EMERGENCY", "ZERO_G"):
+            reason = i18n.tr("需已使能、无关节故障且不在急停/零重力模式")
+            page.calib_denied(reason)
+            self._log(i18n.tr("[WARN] 拒绝 {op} — {reason}", op=op, reason=reason),
+                      category="contact")
+            return
+        runner = contact_calib.CalibrationRunner(
+            params, progress=page.on_calib_progress)
+        page.mark_calib_started(runner)
+        self._submit(op, lambda arm: runner.run(arm), page.on_calib_done)
 
     def _after_reset(self, res):
         if res.ok:
@@ -1545,6 +1604,7 @@ class MainWindow(QMainWindow):
                 return
         self._timer.stop()
         self._ptimer.stop()
+        self._cancel_contact_calib()
         try:
             self.pages["gripper"].shutdown()
         except Exception:  # noqa: BLE001 - 退出不该被夹爪卡住

@@ -339,6 +339,8 @@ class FakeArm:
                        for p in _C.JOINT_PARAMS if p.kind == "vec"}
         self.ff_scalar = {(gp.item, s): float(gp.lo if gp.lo is not None else 0.0)
                           for gp in _C.GLOBAL_PARAMS for s in gp.subs}
+        for _sub, _val in enumerate((0.0, 0.0, -9.81)):   # gravity 合法模长
+            self.ff_scalar[(6, _sub)] = _val
         self.ff_scalar[(9, 0)] = 0x1BF        # ff_mask（只读扩展项）
         self.last_reset_reason = "normal"
         # ---- 板载 IMU (0x0F/0x59) 替身 ----
@@ -373,6 +375,7 @@ class FakeArm:
         self.contact_mode_auto_clear_ms = 300
         self.contact_warn_mask = 0
         self.contact_resume_available = False
+        self._raw_move_q = None
 
     # ---- 错误注入 ----
     def _maybe_raise(self):
@@ -405,7 +408,8 @@ class FakeArm:
             st = self._a.state            # 同一帧再喂一遍，不推进 seq
         else:
             self._seq = (self._seq + 1) % 65536
-            st = make_state(self.n, self._seq)
+            q = list(self._raw_move_q) if self._raw_move_q is not None else None
+            st = make_state(self.n, self._seq, q=q)
             self._a.state = st
         self._a._on_status(b"")           # 真实 SDK 里由 _read_status 调用
         return _msg(st)
@@ -444,6 +448,15 @@ class FakeArm:
                 self._pending_reply = ("ERR", bytes([cmd, 0x00]))
             else:
                 self._pending_reply = self._handle_contact(cmd, bytes(payload))
+            return
+        if cmd == 0x01:                      # 标定工具的原始 MoveJ
+            if len(payload) < 32:
+                self._pending_reply = ("ERR", bytes([cmd, 0x01]))
+            else:
+                vals = struct.unpack("<8f", payload[:32])
+                self._raw_move_q = list(vals[:7])
+                self.calls.append(("raw_movej", (self._raw_move_q, vals[7])))
+                self._pending_reply = ("ACK", bytes([cmd]))
 
     def _contact_mode_obj(self):
         from litetool import contact_io as C

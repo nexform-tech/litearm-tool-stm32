@@ -26,6 +26,7 @@ from litetool import contact_calib
 from litetool import contact_io
 from litetool import dfu
 from litetool import i18n
+from litetool import impedance
 from litetool import obs
 from litetool import pose_math
 from litetool.diagnostics import build_diag_package, save_diag_package
@@ -41,6 +42,7 @@ from litetool.gui.pages.aging_page import AgingPage
 from litetool.gui.pages.cart_page import CartPage
 from litetool.gui.pages.contact_page import ContactPage
 from litetool.gui.pages.contact_calib_page import ContactCalibPage
+from litetool.gui.pages.impedance_page import ImpedancePage
 from litetool.gui.pages.diag_page import DiagPage
 from litetool.gui.pages.fault_page import FaultPage
 from litetool.gui.pages.firmware_page import FirmwarePage
@@ -240,6 +242,9 @@ class MainWindow(QMainWindow):
         self._add_page("contact_calib", "碰撞标定",
                        "多速度档位阈值标定：预览计划 / 采样 / 建议值",
                        ContactCalibPage())
+        self._add_page("impedance", "关节阻抗",
+                       "opt-in 关节阻抗（0x1E/0x1F）：配置 / 相位 / 0x08 测试",
+                       ImpedancePage())
         self._add_page("joint", "关节", "movej / move_js / move_mit",
                        JointPage(self._settings))
         self._add_page("cart", "笛卡尔", "get_tcp / ik / move_p",
@@ -324,7 +329,7 @@ class MainWindow(QMainWindow):
 
     _GROUPS = {"监视": ("overview", "scene", "capture", "log"),
                "操作": ("machine", "fault", "aging", "contact", "contact_calib",
-                        "joint", "cart", "zerog", "gripper"),
+                        "impedance", "joint", "cart", "zerog", "gripper"),
                # ⚠ 新页 key 必须登记在这里: `_group_for` 用的是无默认值的 next(),
                # 漏登记会在 __init__ 期间抛 StopIteration -> 崩启动。
                "参数": ("params", "motion", "install", "activation", "firmware",
@@ -370,6 +375,11 @@ class MainWindow(QMainWindow):
         aging_page.set_log(
             lambda m, **kw: self._log(m, **{**kw, "category": "aging"}))
         aging_page.start_req.connect(self._on_aging_start)
+        imp_page = self.pages["impedance"]
+        imp_page.set_log(
+            lambda m, **kw: self._log(m, **{**kw, "category": "impedance"}))
+        imp_page.set_submit(self._submit)
+        imp_page.start_req.connect(self._on_impedance_start)
         j.movej.connect(self._on_movej)
         j.movej_takeover.connect(lambda qs: self._on_movej(qs, supersede=True))
         j.move_js.connect(self._on_move_js)
@@ -507,7 +517,8 @@ class MainWindow(QMainWindow):
             return
         superseded = isinstance(getattr(res, "error", None),
                                 getattr(pa, "MotionSupersededError", ()))
-        cancelled = isinstance(getattr(res, "error", None), aging.AgingCancelled)
+        cancelled = isinstance(getattr(res, "error", None),
+                               (aging.AgingCancelled, impedance.ImpedanceCancelled))
         err = None
         if not res.ok and not superseded and not cancelled:
             self._last_exc = res.error
@@ -635,6 +646,7 @@ class MainWindow(QMainWindow):
     def _disconnect(self):
         self._cancel_contact_calib()
         self._cancel_aging()
+        self._cancel_impedance()
         self.worker.close()
         self._apply_online(False, i18n.tr("已断开"))
         self._log(i18n.tr("[INFO] 已断开（用户操作）"), category="session",
@@ -759,6 +771,7 @@ class MainWindow(QMainWindow):
         if not checked:
             self._cancel_contact_calib()
             self._cancel_aging()
+            self._cancel_impedance()
         self._set_armed(bool(checked))
         self._log(i18n.tr("[WARN] 运动控制已解锁") if checked
                   else i18n.tr("[INFO] 运动控制已锁定"))
@@ -766,7 +779,7 @@ class MainWindow(QMainWindow):
     def _set_armed(self, on: bool):
         self._armed = on
         for key in ("machine", "joint", "cart", "zerog", "contact",
-                    "contact_calib", "aging"):
+                    "contact_calib", "aging", "impedance"):
             page = self.pages[key]
             page.set_fault_blocked(self._fault_blocked)
             page.set_armed(on)
@@ -774,6 +787,7 @@ class MainWindow(QMainWindow):
     def _relock(self, reason: str):
         self._cancel_contact_calib()
         self._cancel_aging()
+        self._cancel_impedance()
         was = self.unlock_cb.isChecked()
         if was:
             self.unlock_cb.blockSignals(True)
@@ -798,6 +812,15 @@ class MainWindow(QMainWindow):
         if not pages:
             return
         page = pages.get("aging")
+        if page is not None:
+            page.cancel_running()
+
+    def _cancel_impedance(self):
+        """请求取消正在运行的阻抗测试（急停/失锁/断线/关闭前）。"""
+        pages = getattr(self, "pages", None)
+        if not pages:
+            return
+        page = pages.get("impedance")
         if page is not None:
             page.cancel_running()
 
@@ -844,6 +867,7 @@ class MainWindow(QMainWindow):
         # 收掉零重力保活 + 丢弃排队任务 —— 急停的语义是"停下"，不是"先做完手上的"
         self._cancel_contact_calib()
         self._cancel_aging()
+        self._cancel_impedance()
         dropped = self.worker.drop_pending()
         zg_err = self.worker.stop_zero_g_now()
         self._relock(i18n.tr("急停"))
@@ -938,6 +962,7 @@ class MainWindow(QMainWindow):
         self.pages["contact"].update_from(st)
         self.pages["contact_calib"].update_from(st)
         self.pages["aging"].update_from(st)
+        self.pages["impedance"].update_from(st)
         # 事件历史：只记**新出现**的 (轴, 原因)；清故障后快照随之清空
         detail = self._fault_detail
         cur = set(getattr(detail, "fault_reasons", []) or []) if detail else \
@@ -1001,7 +1026,7 @@ class MainWindow(QMainWindow):
     def _apply_busy(self):
         busy = self.worker.busy
         for key in ("machine", "joint", "cart", "zerog", "capture", "diag",
-                    "contact", "contact_calib", "aging"):
+                    "contact", "contact_calib", "aging", "impedance"):
             page = self.pages[key]
             if hasattr(page, "set_busy"):
                 page.set_busy(busy)
@@ -1065,6 +1090,32 @@ class MainWindow(QMainWindow):
             global_speed=self._global_speed)
         page.mark_started(runner)
         self._submit(op, lambda arm: runner.run(arm), page.on_aging_done)
+
+    # ================= 关节阻抗测试（会持续动臂，走运动闸门） =================
+    def _on_impedance_start(self, params):
+        page = self.pages["impedance"]
+        op = i18n.tr("关节阻抗测试")
+        if self._motion_denied(op):
+            page.start_denied(i18n.tr("未通过运动解锁/速度/故障门禁"))
+            return
+        st = self.worker.state
+        n_joints = len(getattr(st, "joints", []) or []) if st is not None else 0
+        if st is None or n_joints < impedance.DOF \
+                or not bool(getattr(st, "enabled", False)) \
+                or int(getattr(st, "joint_fault", 0) or 0) != 0 \
+                or getattr(st, "mode_name", "") in ("EMERGENCY", "ZERO_G"):
+            reason = i18n.tr("阻抗测试需要 {n} 关节（当前 {got}）",
+                             n=impedance.DOF, got=n_joints) \
+                if st is not None and n_joints < impedance.DOF \
+                else i18n.tr("需已使能、无关节故障且不在急停/零重力模式")
+            page.start_denied(reason)
+            self._log(i18n.tr("[WARN] 拒绝 {op} — {reason}", op=op, reason=reason),
+                      category="impedance")
+            return
+        runner = impedance.ImpedanceRunner(
+            params, progress=page.on_impedance_progress)
+        page.mark_started(runner)
+        self._submit(op, lambda arm: runner.run(arm), page.on_impedance_done)
 
     # ================= 碰撞检测恢复（会动臂，走运动闸门） =================
     def _on_contact_resume(self):
@@ -1661,6 +1712,7 @@ class MainWindow(QMainWindow):
         self._ptimer.stop()
         self._cancel_contact_calib()
         self._cancel_aging()
+        self._cancel_impedance()
         try:
             self.pages["gripper"].shutdown()
         except Exception:  # noqa: BLE001 - 退出不该被夹爪卡住

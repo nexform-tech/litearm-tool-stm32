@@ -382,9 +382,13 @@ class MotorParamsPage(QWidget):
                 try:
                     out[j] = MIO.read_motor_params(arm, j)["params"]
                 except Exception as e:  # noqa: BLE001
-                    if int(getattr(e, "code", -1)) == 0:
+                    code = int(getattr(e, "code", -1))
+                    if code == 0:
                         raise RuntimeError(i18n.tr(
                             "固件不支持电机参数读写命令（0x5E~0x60）；请升级固件"))
+                    if code == 5:
+                        raise RuntimeError(i18n.tr(
+                            "读取电机参数失败：无应答或被安全事件中止（0x05）"))
                     raise
             return caps, out
 

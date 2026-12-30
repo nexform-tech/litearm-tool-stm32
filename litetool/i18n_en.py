@@ -3605,3 +3605,5 @@ EN.update({'对齐失败: {err}': 'Align failed: {err}'})
 EN.update({'超时/无应答': 'Timeout / no reply', '固件不支持该命令': 'Firmware does not support this command', '载荷长度错误': 'Invalid payload length', '参数非法': 'Invalid parameter', '忙': 'Busy', '须先失能': 'Disable motors first', '写入/回读失败或中止': 'Write / readback failed or aborted', '数值越界': 'Value out of range', '失败': 'Failed'})
 
 EN.update({'读写/保存须在失能态；使能中固件会拒绝（0x04/0x03）。': 'Read/write/save requires the arm to be disabled; firmware rejects while enabled (0x04/0x03).'})
+
+EN.update({'读取电机参数失败：无应答或被安全事件中止（0x05）': 'Failed to read motor parameters: no reply or aborted by a safety event (0x05)'})

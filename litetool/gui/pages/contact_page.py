@@ -14,6 +14,8 @@ ko、leak 等参数按本页控件当前值随 0x16 整体下发（RAM-only，�
 """
 from __future__ import annotations
 
+import math
+import time
 from typing import List, Optional
 
 from PyQt5.QtCore import QTimer, pyqtSignal
@@ -71,6 +73,9 @@ class ContactPage(QWidget):
         self._last_action_what = ""
         self._last_action_kind = ""
         self._pending_mode = None
+        self._recover_pending = False
+        self._recover_deadline = 0.0
+        self._recover_armed_ticks = 0
         self._status_src = ("未连接 — 连接后可用", None)
 
         # ---------------- 状态 ----------------
@@ -233,6 +238,14 @@ class ContactPage(QWidget):
         )
 
         # ---------------- 操作 ----------------
+        self.btn_recover = TrButton("解除锁存并自动恢复（0x18→标定→0x1C）")
+        self.btn_recover.setMinimumHeight(34)
+        tr_tooltip(
+            self.btn_recover,
+            "一键恢复：清除碰撞锁存 0x18 → 等待约 2 s 静止标定 → 自动以 ≤25% 速度\n"
+            "从当前实测位置恢复碰撞前目标 0x1C。需要顶栏运动解锁；\n"
+            "硬接触后固件已销毁恢复目标，此时请用 [清除锁存并重标定]。")
+        self.btn_recover.clicked.connect(self._on_recover)
         self.btn_calibrate = TrButton("启动标定（0x17）")
         self.btn_calibrate.setMinimumHeight(34)
         tr_tooltip(
@@ -255,9 +268,12 @@ class ContactPage(QWidget):
 
         g_ops = group(
             "操作",
-            row(self.btn_calibrate, self.btn_clear, self.btn_resume),
-            note("标定/清除锁存会冻结或占用机械臂；执行前确认工作区无人、"
-                 "外力已移除。恢复轨迹会移动机械臂，需先在顶栏勾选运动解锁。"),
+            row(self.btn_recover, self.btn_calibrate, self.btn_clear,
+                self.btn_resume),
+            note("普通碰撞锁存后优先用 [解除锁存并自动恢复]：清除锁存 → 等待约 2 s "
+                 "静止标定 → 自动恢复原轨迹（需顶栏运动解锁且目标仍有效）。"
+                 "标定/清除锁存会冻结或占用机械臂，执行前确认工作区无人、外力已移除；"
+                 "恢复轨迹会移动机械臂。"),
         )
 
         lay = QVBoxLayout(self)
@@ -312,13 +328,16 @@ class ContactPage(QWidget):
                 self._last_poll_err = None
                 self._last_latched = False
                 self._pending_mode = None
+                self._recover_pending = False
+                self._recover_armed_ticks = 0
                 self._timer.stop()
                 self._render_state()
                 self._render_mode()
                 self._set_status("离线 — 断开或状态流静默")
             else:
                 self._set_status("已连接 — 尚未读取碰撞状态，请点击 [读取状态与模式]")
-                if self._active and self.btn_live.isChecked():
+                if self._active and (self.btn_live.isChecked()
+                                     or self._recover_pending):
                     self._timer.start()
             self._refresh()
 
@@ -339,7 +358,8 @@ class ContactPage(QWidget):
     def set_active(self, active: bool):
         """主窗口切页通知：只有可见时运行实时轮询。"""
         self._active = bool(active)
-        if self._active and self._online and self.btn_live.isChecked():
+        if self._active and self._online and (self.btn_live.isChecked()
+                                              or self._recover_pending):
             self._timer.start()
             self._poll_tick()
         else:
@@ -584,6 +604,7 @@ class ContactPage(QWidget):
             if mode is not None:
                 self._apply_mode(mode)
             self._set_status("已读取碰撞状态与模式")
+            self._maybe_continue_recover()
         self._refresh()
 
     # ---------------- 实时轮询 ----------------
@@ -591,16 +612,25 @@ class ContactPage(QWidget):
         if on and self._active and self._online:
             self._timer.start()
             self._poll_tick()
+        elif self._recover_pending and self._active and self._online:
+            self._timer.start()
         else:
             self._timer.stop()
         self._refresh()
 
     def _poll_tick(self):
-        if not (self._active and self._online and self.btn_live.isChecked()):
+        if not (self._active and self._online
+                and (self.btn_live.isChecked() or self._recover_pending)):
+            return
+        if self._recover_pending and time.monotonic() > self._recover_deadline:
+            self._cancel_recover("自动恢复超时：标定未完成，请手动处理")
             return
         if not self._can_run() or self._poll_inflight:
             return
-        include_mode = (self._poll_n % 4 == 0)
+        include_mode = self._recover_pending or (
+            self._state is not None
+            and (self._state.latched or self._state.hard_latched)) or (
+            self._poll_n % 4 == 0)
         self._poll_n += 1
         self._poll_inflight = True
         self._submit(i18n.tr("碰撞状态刷新"),
@@ -619,9 +649,11 @@ class ContactPage(QWidget):
             if self._last_poll_err is not None:
                 self._set_status("碰撞状态刷新已恢复")
             self._last_poll_err = None
+            self._maybe_continue_recover()
             return
         err = res.error if res is not None else i18n.tr("未执行")
         if isinstance(err, C.ContactUnsupportedError):
+            self._recover_pending = False
             self.btn_live.setChecked(False)
             self._timer.stop()
             self._set_status("失败：{err}", err=err)
@@ -791,6 +823,130 @@ class ContactPage(QWidget):
         self._refresh()
 
     # ================= 操作 =================
+    def _on_recover(self):
+        what = i18n.tr("解除锁存并恢复")
+        if not self._pre_op(what):
+            return
+        if self._fault_blocked:
+            self._set_status("已拒绝 — 故障/急停锁存中，先清故障或复位")
+            return
+        st = self._state
+        if st is None:
+            self._set_status("请先读取碰撞状态与模式")
+            return
+        if not (st.latched or st.hard_latched):
+            self._set_status("当前未处于碰撞锁存")
+            return
+        if self._mode is None or not self._mode.resume_available:
+            self._set_status("没有可恢复的轨迹目标（硬接触后请清除锁存并重新下发运动）")
+            return
+        if not self._armed:
+            self._set_status("已拒绝 — 恢复会移动机械臂，请先勾选顶栏运动解锁")
+            return
+        ok = QMessageBox.question(
+            self, i18n.tr("确认解除锁存并恢复"),
+            i18n.tr(
+                "将执行：清除碰撞锁存 0x18 → 等待约 2 秒静止标定 → "
+                "自动以 ≤25% 速度从当前实测位置恢复碰撞前目标 0x1C。\n\n"
+                "确认外力已移除、工作区无人且机械臂静止？"),
+            QMessageBox.Ok | QMessageBox.Cancel,
+            QMessageBox.Cancel) == QMessageBox.Ok
+        if not ok:
+            self._set_status("已取消（未解除锁存并恢复）")
+            self._refresh()
+            return
+        self._busy = True
+        self._set_status("执行中：{what} …", what=what)
+        self._refresh()
+        self._submit(
+            i18n.tr("碰撞检测[{what}]", what=what),
+            lambda arm: C.clear_contact(arm),
+            self._on_recover_clear_done)
+
+    def _on_recover_clear_done(self, res):
+        self._busy = False
+        what = i18n.tr("解除锁存并恢复")
+        if res is None or not res.ok:
+            err = res.error if res is not None else i18n.tr("未执行")
+            self._log(i18n.tr("[ERR] 碰撞检测[{what}] 失败：{err}",
+                              what=what, err=err), category="contact")
+            self._set_status("失败：{err}", err=err)
+            self._refresh()
+            return
+        self._log(i18n.tr("[OK] 碰撞检测[{what}] 清除锁存完成，等待标定后自动恢复",
+                          what=what), category="contact")
+        self._recover_pending = True
+        self._recover_armed_ticks = 0
+        self._recover_deadline = time.monotonic() + 12.0
+        self._set_status("已清除锁存，等待静止标定完成（约 2 s）后自动恢复…")
+        if self._active and self._online:
+            self._timer.start()
+        self._refresh()
+        self._poll_tick()
+
+    def _cancel_recover(self, source: str, **fmt) -> None:
+        self._recover_pending = False
+        self._recover_armed_ticks = 0
+        if not self.btn_live.isChecked():
+            self._timer.stop()
+        self._set_status(source, **fmt)
+        self._refresh()
+
+    def _maybe_continue_recover(self) -> None:
+        if not self._recover_pending:
+            return
+        if time.monotonic() > self._recover_deadline:
+            self._cancel_recover("自动恢复超时：标定未完成，请手动处理")
+            return
+        st = self._state
+        mode = self._mode
+        if st is None:
+            return
+        if st.latched or st.hard_latched:
+            return
+        if st.phase in (C.PHASE_NEEDS_CALIBRATION, C.PHASE_DISABLED):
+            self._cancel_recover("标定未完成，已停止自动恢复，请手动处理")
+            return
+        if st.phase != C.PHASE_ARMED:
+            self._recover_armed_ticks = 0
+            return
+        if mode is None:
+            return          # 等模式帧到达再判断是否有恢复目标
+        if not mode.resume_available:
+            self._cancel_recover(
+                "锁存已清除，但无可恢复目标（目标已失效）；请重新下发运动")
+            return
+        robot = self._st
+        if robot is None:
+            return
+        dqs = [abs(float(getattr(j, "dq", 0.0) or 0.0))
+               for j in (getattr(robot, "joints", []) or [])]
+        if dqs and any(not math.isfinite(d) or d > 0.05 for d in dqs):
+            self._recover_armed_ticks = 0
+            self._set_status("标定完成，等待机械臂静止后自动恢复…")
+            return
+        self._recover_armed_ticks += 1
+        if self._recover_armed_ticks < 2:
+            return
+        if self._fault_blocked:
+            self._cancel_recover(
+                "故障/急停锁存中，已停止自动恢复，请先清故障或复位")
+            return
+        if not self._armed:
+            self._cancel_recover(
+                "已清除锁存；运动未解锁，已停止自动恢复，"
+                "请勾选解锁后点击 [恢复暂停轨迹（0x1C）]")
+            return
+        self._recover_pending = False
+        self._recover_armed_ticks = 0
+        if not self.btn_live.isChecked():
+            self._timer.stop()
+        self._log(i18n.tr("[OK] 标定完成，自动恢复暂停轨迹（0x1C）"),
+                  category="contact")
+        self._set_status("标定完成，正在自动恢复暂停轨迹（0x1C）…")
+        self._refresh()
+        self.resume_req.emit()
+
     def _on_calibrate(self):
         if not self._pre_op(i18n.tr("启动标定")):
             return
@@ -865,7 +1021,7 @@ class ContactPage(QWidget):
         can = self._can_run()
         self.btn_read.setEnabled(can)
         self.btn_live.setEnabled(self._submit is not None and self._online)
-        write_ok = can and not self._fault_blocked
+        write_ok = can and not self._fault_blocked and not self._recover_pending
         self.btn_apply_mode.setEnabled(write_ok)
         self.btn_apply_cfg.setEnabled(write_ok)
         self.btn_defaults.setEnabled(can)
@@ -873,9 +1029,12 @@ class ContactPage(QWidget):
         self.btn_clear.setEnabled(write_ok)
         st = self._state
         mode = self._mode
+        latched = bool(st is not None and (st.latched or st.hard_latched))
+        have_resume = bool(mode is not None and mode.resume_available)
+        self.btn_recover.setEnabled(bool(
+            write_ok and self._armed and latched and have_resume))
         can_resume = bool(
-            write_ok and self._armed and mode is not None
-            and mode.resume_available and st is not None
+            write_ok and self._armed and have_resume and st is not None
             and st.phase == C.PHASE_ARMED and not st.latched
             and not st.hard_latched)
         self.btn_resume.setEnabled(can_resume)

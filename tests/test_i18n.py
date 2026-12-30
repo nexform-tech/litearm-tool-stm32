@@ -40,6 +40,7 @@ COVERAGE = [
     "litetool/params_io.py",
     "litetool/imu_io.py",
     "litetool/contact_io.py",
+    "litetool/contact_calib.py",
     "litetool/model_io.py",
     "litetool/hyy_config.py",
     "litetool/dfu/job.py",

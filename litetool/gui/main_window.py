@@ -53,6 +53,7 @@ from litetool.gui.pages.joint_page import READY_POSE, JointPage
 from litetool.gui.pages.log_page import LogPage
 from litetool.gui.pages.machine_page import MachinePage
 from litetool.gui.pages.motion_page import MotionPage
+from litetool.gui.pages.motor_params_page import MotorParamsPage
 from litetool.gui.pages.overview_page import OverviewPage
 from litetool.gui.pages.params_page import ParamsPage
 from litetool.gui.pages.scene_page import ScenePage
@@ -262,6 +263,9 @@ class MainWindow(QMainWindow):
         self._add_page("motion", "运动限制",
                        "逐关节 speed/vel/acc/jerk（RAM-only，0x0D/0x0E）",
                        MotionPage())
+        self._add_page("motor", "电机参数",
+                       "电机主参数读写/保存（0x5E/0x5F/0x60）与 caps 对齐",
+                       MotorParamsPage())
         self._add_page("guide", "调参指南", "公式 / 症状速查 / 逐参数详解",
                        TuningGuidePage())
         self._add_page("diag", "诊断", "KIN_BENCH / 启动原因 / 链路计数", DiagPage())
@@ -332,7 +336,7 @@ class MainWindow(QMainWindow):
                         "impedance", "joint", "cart", "zerog", "gripper"),
                # ⚠ 新页 key 必须登记在这里: `_group_for` 用的是无默认值的 next(),
                # 漏登记会在 __init__ 期间抛 StopIteration -> 崩启动。
-               "参数": ("params", "motion", "install", "activation", "firmware",
+               "参数": ("params", "motion", "motor", "install", "activation", "firmware",
                         "guide", "diag", "settings")}
 
     def _group_for(self, key: str):
@@ -401,6 +405,9 @@ class MainWindow(QMainWindow):
         self.pages["motion"].set_log(
             lambda m: self._log(m, category="parameter"))
         self.pages["motion"].set_submit(self._submit)
+        self.pages["motor"].set_log(
+            lambda m: self._log(m, category="parameter"))
+        self.pages["motor"].set_submit(self._submit)
         self.pages["capture"].set_submit(self._submit)
         self.pages["install"].set_log(
             lambda m: self._log(m, category="installation"))
@@ -1032,6 +1039,7 @@ class MainWindow(QMainWindow):
                 page.set_busy(busy)
         self.pages["params"].set_busy(busy)
         self.pages["motion"].set_busy(busy)
+        self.pages["motor"].set_busy(busy)
         self.pages["install"].set_busy(busy)
 
     def _tick_plot(self):

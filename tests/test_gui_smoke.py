@@ -17,7 +17,7 @@ from tests.fake_arm import make_state                         # noqa: E402
 
 PAGE_KEYS = ("overview", "scene", "capture", "log", "machine", "fault", "aging",
              "contact", "contact_calib", "impedance", "joint", "cart", "zerog",
-             "gripper", "params", "motion", "install", "activation", "firmware",
+             "gripper", "params", "motion", "motor", "install", "activation", "firmware",
              "guide", "diag", "settings")
 
 

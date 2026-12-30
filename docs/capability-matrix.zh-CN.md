@@ -38,7 +38,7 @@
 | 中英文界面 | 有 | 中英文；即时切换、默认跟随系统、按机器记住 | 已交付，PR #40 |
 | 明/暗主题 | 有 | 仅深色 | 未迁移；有需求再加 |
 | Windows 构建 | 有（exe） | PyInstaller onedir；随 tag 自动打 Linux/Windows 包 | 已落地，PR #29/#35/#36（真机 CDC/DFU 待验；Windows/OpenGL 已验证，含软件 GL 后备） |
-| 发布产物 | studio 桌面构建 | 每个 tag 自动打 tar.gz / `.deb` / zip + `.sha256` 旁文件 | 已落地，PR #35/#36 |
+| 发布产物 | studio 桌面构建 | 每个 tag 自动打 tar.gz / zip + `.sha256` 旁文件 | 已落地，PR #35/#36 |
 | 关节零位标定 | 非 studio 能力（`zeroJoints` = 固件回零） | 无 | 新范围，issue #20；固件命令 ID 未分配 |
 
 ## 迁移边界
@@ -85,5 +85,5 @@ Linux/Windows 包；#36 修了 Windows PowerShell 的 BOM。issue #3 与 #16 已
 | --- | --- |
 | 核心流程：连接、控制、状态/曲线、日志、设置 | 上方能力对照表；本仓库页面与测试 |
 | 复用传输/协议/状态链路，关键行为有测试 | 单一所有者 `SdkWorker`；状态钩子、安全闸、日志、点动数学均有离线测试 |
-| 打包产物在目标平台启动并连接真机 | 每个 tag 自动打 Linux tar.gz/.deb 与 Windows zip，含校验和（PR #35）；真机 CDC/DFU 验收待做 |
+| 打包产物在目标平台启动并连接真机 | 每个 tag 自动打 Linux tar.gz 与 Windows zip，含校验和（PR #35）；真机 CDC/DFU 验收待做 |
 | 能力对照与迁移边界文档化 | 本文档 |

@@ -8,11 +8,8 @@
 #             releases nothing must not spend two runners on a build.
 #
 # The package job builds per platform:
-#   · ubuntu-22.04 — the portable tar.gz, plus a `.deb` built from the same
-#     onedir bundle. The .deb is the only artifact that can set the serial-port
-#     permission (a udev rule with uaccess, so no dialout group and no re-login),
-#     install the DFU rule and register a desktop entry. The host is pinned
-#     because the bundle's glibc floor is the build host's.
+#   · ubuntu-22.04 — the portable tar.gz onedir bundle (no .deb). The host is
+#     pinned because the bundle's glibc floor is the build host's.
 #   · windows-latest — the onedir zip (the same layout `build-windows.ps1`
 #     produces locally).
 #
@@ -101,16 +98,6 @@ jobs:
           PYLITEARM_STM32: ${{ github.workspace }}/litearm-python
         run: LITEARM_TOOL_VERSION="$TOOL_VERSION" ./packaging/build.sh
 
-      - name: Build the Debian package
-        if: runner.os == 'Linux'
-        working-directory: litearm-tool-stm32
-        shell: bash
-        run: |
-          ./packaging/build-deb.sh \
-            --bundle "packaging/out/litearm-tool-stm32-${TOOL_VERSION}-linux-x86_64" \
-            --version "$TOOL_VERSION" \
-            --outdir upload
-
       - name: Smoke-test the Linux bundle
         if: runner.os == 'Linux'
         working-directory: litearm-tool-stm32
@@ -120,18 +107,7 @@ jobs:
             "packaging/out/litearm-tool-stm32-${TOOL_VERSION}-linux-x86_64/litearm-tool" \
             || [ $? -eq 124 ]
 
-      # Installing the .deb on the build host catches a broken wrapper, a bad
-      # control file or an unresolvable dependency before the artifact is
-      # attached. The postinst's udev/desktop calls are best-effort.
-      - name: Install and smoke-test the Debian package
-        if: runner.os == 'Linux'
-        working-directory: litearm-tool-stm32
-        shell: bash
-        run: |
-          sudo apt-get install -y "./upload/litearm-tool-stm32_${TOOL_VERSION}_amd64.deb"
-          QT_QPA_PLATFORM=offscreen timeout 10 litearm-tool || [ $? -eq 124 ]
-
-      - name: Stage the Linux artifacts
+      - name: Stage the Linux artifact
         if: runner.os == 'Linux'
         working-directory: litearm-tool-stm32
         shell: bash

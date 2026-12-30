@@ -4,7 +4,12 @@
 pyserial>=3.5
 
 # GUI
-PyQt5>=5.15
+# [2026-12-30] 必须钉在 5.15.11：PyQt5 5.15.12/5.15.13 的 QApplication(list)
+# 存在 argv 生命周期回归 —— 传给 Qt 的 argv 临时内存被提前释放，运行中一旦
+# 创建新的顶层窗口（下拉框弹窗、QMessageBox、tooltip 等），Qt 调
+# QCoreApplication::arguments() 会读到已释放内存，直接 SIGSEGV 崩溃。
+# 已验证 5.15.11 正常，5.15.12/5.15.13 均稳定复现。
+PyQt5==5.15.11
 pyqtgraph>=0.13
 PyOpenGL>=3.1
 numpy>=1.21

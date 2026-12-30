@@ -230,6 +230,7 @@ CMD_MOTOR_PARAM_READ = 0x5E
 CMD_MOTOR_PARAM_WRITE = 0x5F
 CMD_MOTOR_PARAM_SAVE = 0x60
 RSP_MOTOR_PARAM = 0x61
+CMD_CAN_PASSTHROUGH = 0x62
 
 PARAM_COUNT = 37
 PARAM_F_WRITE = 0x01
@@ -392,6 +393,12 @@ def save_motor_params(arm, axis_mask: int, timeout: float = 6.0) -> None:
     """0x60: save selected axes' RAM params to motor Flash (0xAA, ~1.5s reset)."""
     arm._cmd(CMD_MOTOR_PARAM_SAVE, bytes([int(axis_mask) & 0x7F]),
              "motor_param_save", timeout=timeout)
+
+
+def set_can_passthrough(arm, on: bool, timeout: float = 1.5) -> None:
+    """0x62: enable/disable DM Tool serial passthrough (RAM-only; ACK{0x62})."""
+    arm._cmd(CMD_CAN_PASSTHROUGH, bytes([1 if on else 0]),
+             "can_passthrough", timeout=timeout)
 
 
 def param_expected_value(rid: int, caps: Optional[Dict[str, Any]],

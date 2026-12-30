@@ -98,6 +98,17 @@ def test_read_write_save_frames():
         MIO.write_motor_param(arm, 0, 5, 1.0)   # DEC positive rejected host-side
 
 
+def test_set_can_passthrough_frames():
+    arm = _StubArm()
+    MIO.set_can_passthrough(arm, True)
+    cmd, data, name, timeout = arm.cmds[-1]
+    assert cmd == MIO.CMD_CAN_PASSTHROUGH == 0x62
+    assert data == b"\x01" and name == "can_passthrough" and timeout == 1.5
+    MIO.set_can_passthrough(arm, False)
+    cmd, data, _name, _timeout = arm.cmds[-1]
+    assert cmd == MIO.CMD_CAN_PASSTHROUGH and data == b"\x00"
+
+
 def test_param_expected_value_from_caps():
     caps = {"mit_q_max": [12.566] * 7, "mit_dq_max": [20.0] * 7, "mit_tau_max": [120.0] * 7}
     assert MIO.param_expected_value(21, caps, 0) == pytest.approx(12.566)

@@ -3607,3 +3607,28 @@ EN.update({'超时/无应答': 'Timeout / no reply', '固件不支持该命令':
 EN.update({'读写/保存须在失能态；使能中固件会拒绝（0x04/0x03）。': 'Read/write/save requires the arm to be disabled; firmware rejects while enabled (0x04/0x03).'})
 
 EN.update({'读取电机参数失败：无应答或被安全事件中止（0x05）': 'Failed to read motor parameters: no reply or aborted by a safety event (0x05)'})
+
+EN.update({
+    '达妙上位机直通模式（0x62）': 'Damiao host passthrough mode (0x62)',
+    '开启直通（0x62 0x01）': 'Enable passthrough (0x62 0x01)',
+    '关闭直通（0x62 0x00）': 'Disable passthrough (0x62 0x00)',
+    '开启后固件把第二个串口（/dev/ttyACM1）交给达妙上位机 DM Tool（CAN 模式）；主串口保持在线，可随时 [关闭直通]。': 'When enabled, firmware hands the second serial port (/dev/ttyACM1) to the Damiao DM Tool (CAN mode); the main serial port stays online and can [Disable passthrough] at any time.',
+    '开启要求：未使能、非急停锁存，且没有保存/标零/参数/检查/擦写或 gs_usb 占用；关闭无条件成功。': 'Enable requires: motors disabled, no E-stop latch, and no save/zero/motor-param/check/flash activity or gs_usb owner; disabling always succeeds.',
+    '直通标志仅在 RAM，复位/重上电、失能/急停/复位命令都会退出透传；退出后下次使能会重新校验电机参数。': 'The passthrough flag is RAM-only: reset/power-cycle, disable/E-stop/reset commands all exit passthrough; the next enable re-checks motor parameters.',
+    '直通状态：未知（未连接）': 'Passthrough: unknown (not connected)',
+    '直通状态：未知（连接后未操作；复位/重上电会自动关闭）': 'Passthrough: unknown (not operated since connect; reset/power-cycle turns it off)',
+    '正在开启直通…': 'Enabling passthrough…',
+    '正在关闭直通…': 'Disabling passthrough…',
+    '开启直通模式': 'Enable passthrough',
+    '关闭直通模式': 'Disable passthrough',
+    '开启直通失败: {err}': 'Enable passthrough failed: {err}',
+    '关闭直通失败: {err}': 'Disable passthrough failed: {err}',
+    '直通已开启：在达妙上位机打开第二个串口（CAN 模式）；主串口可随时关闭（失能/急停/复位也会退出）': 'Passthrough enabled: open the second serial port in the Damiao host tool (CAN mode); the main serial port can disable it at any time (disable/E-stop/reset also exit)',
+    '[OK] 直通模式已开启（0x62 0x01）': '[OK] Passthrough enabled (0x62 0x01)',
+    '直通已关闭': 'Passthrough disabled',
+    '[OK] 直通模式已关闭（0x62 0x00）': '[OK] Passthrough disabled (0x62 0x00)',
+    '固件不支持直通模式（0x62），请升级到 1.20.0+': 'Firmware does not support passthrough (0x62); upgrade to 1.20.0+',
+    '忙：保存/标零/参数/检查/擦写进行中，或 gs_usb 正占用': 'Busy: save/zero/motor-param/check/flash in progress, or gs_usb owns the bus',
+    '须先失能（使能中不能开启直通）': 'Disable motors first (cannot enable passthrough while enabled)',
+    '急停锁存中，须先复位': 'E-stop latched; reset first',
+})

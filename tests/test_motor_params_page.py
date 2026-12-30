@@ -65,6 +65,7 @@ class _Arm:
         self._a = _Ack(self)
         self.queries = []
         self.cmds = []
+        self.cmd_errors = {}
 
     def _write_query(self, cmd, payload, *args, **kwargs):
         self.queries.append((cmd, bytes(payload)))
@@ -72,6 +73,10 @@ class _Arm:
             self.pending_joint = int(payload[0])
 
     def _cmd(self, cmd, payload, name, timeout=1.0):
+        if cmd in self.cmd_errors:
+            import litearm as pa
+            raise pa.CommandRejectedError("rejected", cmd=cmd,
+                                          code=self.cmd_errors[cmd])
         self.cmds.append((cmd, bytes(payload), name, timeout))
 
 
@@ -82,9 +87,9 @@ class _Submit:
     def __call__(self, name, fn, cb=None):
         try:
             val = fn(self.arm)
-            res = types.SimpleNamespace(ok=True, value=val, text="ok")
+            res = types.SimpleNamespace(ok=True, value=val, text="ok", error=None)
         except Exception as e:  # noqa: BLE001
-            res = types.SimpleNamespace(ok=False, value=None, text=str(e))
+            res = types.SimpleNamespace(ok=False, value=None, text=str(e), error=e)
         if cb is not None:
             cb(res)
 
@@ -145,3 +150,36 @@ def test_page_align_to_caps_writes_targets_and_saves(monkeypatch):
     assert writes[0][1] == bytes([0, 21]) + struct.pack("<f", 12.566)
     assert arm.cmds[-1][0] == MIO.CMD_MOTOR_PARAM_SAVE
     assert pg._cooldown
+
+
+def test_page_passthrough_toggle_and_error_mapping():
+    _app()
+    arm = _Arm()
+    pg = MotorParamsPage()
+    pg.set_submit(_Submit(arm))
+    pg.set_log(lambda *_a, **_k: None)
+    pg.set_online(True)
+    assert pg.btn_pt_on.isEnabled() and pg.btn_pt_off.isEnabled()
+
+    pg._on_passthrough(True)
+    assert arm.cmds[-1][0] == MIO.CMD_CAN_PASSTHROUGH
+    assert arm.cmds[-1][1:] == (b"\x01", "can_passthrough", 1.5)
+    assert "已开启" in pg.pt_status.text()
+    assert pg._pt_state is True
+
+    pg._on_passthrough(False)
+    assert arm.cmds[-1][1] == b"\x00"
+    assert pg.pt_status.text() == "直通已关闭"
+    assert pg._pt_state is False
+
+    # 固件拒绝：0x62/0x04 -> 须先失能
+    import litearm as pa
+    arm.cmd_errors[MIO.CMD_CAN_PASSTHROUGH] = 0x04
+    pg._on_passthrough(True)
+    assert "须先失能" in pg.pt_status.text()
+
+    # 断线后禁用并复位状态显示
+    arm.cmd_errors.clear()
+    pg.set_online(False)
+    assert not pg.btn_pt_on.isEnabled() and not pg.btn_pt_off.isEnabled()
+    assert "未连接" in pg.pt_status.text()

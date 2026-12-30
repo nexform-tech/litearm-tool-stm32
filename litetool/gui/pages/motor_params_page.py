@@ -68,6 +68,9 @@ class MotorParamsPage(QWidget):
         self._cooldown = False
         self._status_src = "未连接 — 连接后可读写电机参数"
         self._status_fmt: Dict[str, Any] = {}
+        self._pt_state: Optional[bool] = None
+        self._pt_status_src = "直通状态：未知（未连接）"
+        self._pt_status_fmt: Dict[str, Any] = {}
 
         self.status = QLabel()
         self.status.setWordWrap(True)
@@ -82,17 +85,24 @@ class MotorParamsPage(QWidget):
         self.btn_write = TrButton("写入改动（0x5F）")
         self.btn_save = TrButton("保存到电机 Flash（0x60）")
         self.btn_align = TrButton("按固件 caps 对齐")
+        self.btn_pt_on = TrButton("开启直通（0x62 0x01）")
+        self.btn_pt_off = TrButton("关闭直通（0x62 0x00）")
         self.btn_read.clicked.connect(self._on_read_current)
         self.btn_read_all.clicked.connect(self._on_read_all)
         self.btn_write.clicked.connect(self._on_write)
         self.btn_save.clicked.connect(self._on_save)
         self.btn_align.clicked.connect(self._on_align)
+        self.btn_pt_on.clicked.connect(lambda: self._on_passthrough(True))
+        self.btn_pt_off.clicked.connect(lambda: self._on_passthrough(False))
         self.joint_cb.currentIndexChanged.connect(self._on_joint_changed)
         self._cd_timer = QTimer(self)
         self._cd_timer.setSingleShot(True)
         self._cd_timer.timeout.connect(self._end_cooldown)
         self.lbl_unsaved = QLabel()
         self.lbl_unsaved.setWordWrap(True)
+        self.pt_status = QLabel()
+        self.pt_status.setWordWrap(True)
+        self.pt_status.setStyleSheet("color:#b0b0b0;")
 
         self.table = QTableWidget(len(MIO.PARAM_DEFS), len(_COLS))
         tr_header(self.table, list(_COLS))
@@ -148,12 +158,25 @@ class MotorParamsPage(QWidget):
             hint("只写有变化的项；高级保护参数写入前会二次确认。"),
             hint("读写/保存须在失能态；使能中固件会拒绝（0x04/0x03）。"),
         )
+        g_pt = group(
+            "达妙上位机直通模式（0x62）",
+            row(self.btn_pt_on, self.btn_pt_off),
+            self.pt_status,
+            note("开启后固件把第二个串口（/dev/ttyACM1）交给达妙上位机 DM Tool（CAN 模式）；"
+                 "主串口保持在线，可随时 [关闭直通]。"),
+            note("开启要求：未使能、非急停锁存，且没有保存/标零/参数/检查/擦写或 gs_usb 占用；"
+                 "关闭无条件成功。"),
+            note("直通标志仅在 RAM，复位/重上电、失能/急停/复位命令都会退出透传；"
+                 "退出后下次使能会重新校验电机参数。"),
+        )
         lay = QVBoxLayout(self)
         lay.setContentsMargins(8, 8, 8, 8)
         lay.addWidget(g_read)
+        lay.addWidget(g_pt)
         lay.addStretch(1)
         self._render_labels()
         self._update_unsaved_label()
+        self._render_pt_status()
         self._refresh()
 
     def _init_static_items(self):
@@ -187,9 +210,14 @@ class MotorParamsPage(QWidget):
             self._busy = False
             self._status_src = "未连接 — 连接后可读写电机参数"
             self._status_fmt = {}
+            self._pt_state = None
+            self._set_pt_status("直通状态：未知（未连接）", color="#b0b0b0")
         else:
             self._status_src = "已连接 — 先读取当前轴参数再修改/写入"
             self._status_fmt = {}
+            self._pt_state = None
+            self._set_pt_status("直通状态：未知（连接后未操作；复位/重上电会自动关闭）",
+                                color="#b0b0b0")
         self._render_status()
         self._refresh()
 
@@ -202,6 +230,7 @@ class MotorParamsPage(QWidget):
         self._render_labels()
         self._update_unsaved_label()
         self._render_status()
+        self._render_pt_status()
 
     # ---------------- 内部 ----------------
     def _log_line(self, s: str):
@@ -216,6 +245,29 @@ class MotorParamsPage(QWidget):
         self._render_status()
         if color:
             self.status.setStyleSheet(f"color:{color};")
+
+    def _render_pt_status(self):
+        self.pt_status.setText(i18n.tr(self._pt_status_src, **self._pt_status_fmt))
+
+    def _set_pt_status(self, source: str, color: Optional[str] = None, **fmt):
+        self._pt_status_src = source
+        self._pt_status_fmt = dict(fmt)
+        self._render_pt_status()
+        if color:
+            self.pt_status.setStyleSheet(f"color:{color};")
+
+    def _pt_err_text(self, code: Optional[int]) -> str:
+        if code is None:
+            return i18n.tr("超时/无应答")
+        table = {
+            0: "固件不支持直通模式（0x62），请升级到 1.20.0+",
+            1: "载荷长度错误",
+            2: "参数非法",
+            3: "忙：保存/标零/参数/检查/擦写进行中，或 gs_usb 正占用",
+            4: "须先失能（使能中不能开启直通）",
+            5: "急停锁存中，须先复位",
+        }
+        return i18n.tr(table.get(int(code), f"code 0x{int(code):02X}"))
 
     def _perm_text(self, rid: int) -> str:
         if rid in MIO.MAP_RIDS:
@@ -246,6 +298,8 @@ class MotorParamsPage(QWidget):
         self.btn_write.setEnabled(can and has_snap)
         self.btn_save.setEnabled(can and bool(self._snap))
         self.btn_align.setEnabled(can and has_snap and self._caps is not None)
+        self.btn_pt_on.setEnabled(can)
+        self.btn_pt_off.setEnabled(can)
         self.joint_cb.setEnabled(not self._busy and not self._cooldown)
         for cb in self.save_cbs:
             cb.setEnabled(not self._busy and not self._cooldown)
@@ -643,3 +697,44 @@ class MotorParamsPage(QWidget):
             self._start_cooldown()
         else:
             self._refresh()
+
+    def _on_passthrough(self, on: bool):
+        if self._submit is None or not self._online:
+            return
+        self._busy = True
+        self._set_pt_status("正在开启直通…" if on else "正在关闭直通…",
+                            color="#b0b0b0")
+        self._refresh()
+        self._submit(i18n.tr("开启直通模式") if on else i18n.tr("关闭直通模式"),
+                     lambda arm: MIO.set_can_passthrough(arm, on),
+                     lambda res: self._on_passthrough_done(res, on))
+
+    def _on_passthrough_done(self, res, on: bool):
+        self._busy = False
+        if res is None or not res.ok:
+            err_obj = getattr(res, "error", None)
+            code = getattr(err_obj, "code", None)
+            if code is not None:
+                detail = self._pt_err_text(int(code))
+            else:
+                detail = getattr(res, "text", i18n.tr("未执行"))
+            if on:
+                self._set_pt_status("开启直通失败: {err}", color="#ff6b6b", err=detail)
+            else:
+                self._set_pt_status("关闭直通失败: {err}", color="#ff6b6b", err=detail)
+            self._log_line(i18n.tr("[ERR] {text}",
+                                   text=i18n.tr("开启直通失败: {err}" if on else
+                                                "关闭直通失败: {err}", err=detail)))
+            self._refresh()
+            return
+        self._pt_state = bool(on)
+        if on:
+            self._set_pt_status(
+                "直通已开启：在达妙上位机打开第二个串口（CAN 模式）；"
+                "主串口可随时关闭（失能/急停/复位也会退出）",
+                color="#61afef")
+            self._log_line(i18n.tr("[OK] 直通模式已开启（0x62 0x01）"))
+        else:
+            self._set_pt_status("直通已关闭", color="#98c379")
+            self._log_line(i18n.tr("[OK] 直通模式已关闭（0x62 0x00）"))
+        self._refresh()

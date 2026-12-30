@@ -294,6 +294,138 @@ def test_resume_button_gated_by_arm_and_mode():
     assert rec.sent == []
 
 
+def _latched_arm():
+    arm = _arm_with_state()
+    arm.contact_latched = True
+    arm.contact_hard_latched = False
+    arm.contact_phase = C.PHASE_LATCHED_HOLD
+    arm.contact_joint_mask = 0x0003
+    arm.contact_resume_available = True
+    return arm
+
+
+def test_quick_recover_clears_waits_and_auto_resumes(monkeypatch):
+    _dialogs(monkeypatch, question=QMessageBox.Ok)
+    arm = _latched_arm()
+    p, rec = _page(arm=arm, st=make_state(flags=0x1200))
+    p.set_armed(True)
+    p._on_read_all()
+    assert p._state is not None and p._state.latched
+    assert p._mode is not None and p._mode.resume_available
+    assert p.btn_recover.isEnabled()
+    p.set_active(True)
+    rec.sent.clear()
+    got = []
+    p.resume_req.connect(lambda: got.append(True))
+
+    p._on_recover()
+    assert any("解除锁存并恢复" in n for n in rec.sent)
+    assert p._recover_pending is True
+    assert p._state.phase == C.PHASE_ARMED and not p._state.latched
+    assert got == [], "首次轮询只确认 ARMED，需再一拍稳定后才恢复"
+
+    p._poll_tick()
+    assert got == [True]
+    assert p._recover_pending is False
+    assert "自动恢复" in p.status.text()
+
+
+def test_quick_recover_requires_motion_unlock(monkeypatch):
+    _dialogs(monkeypatch, question=QMessageBox.Ok)
+    arm = _latched_arm()
+    p, rec = _page(arm=arm, st=make_state(flags=0x1200))
+    p.set_armed(False)
+    p._on_read_all()
+    assert not p.btn_recover.isEnabled()
+    rec.sent.clear()
+    p._on_recover()
+    assert rec.sent == []
+    assert "运动解锁" in p.status.text()
+
+
+def test_quick_recover_without_target_is_rejected(monkeypatch):
+    _dialogs(monkeypatch, question=QMessageBox.Ok)
+    arm = _latched_arm()
+    arm.contact_resume_available = False
+    p, rec = _page(arm=arm, st=make_state(flags=0x1200))
+    p.set_armed(True)
+    p._on_read_all()
+    assert not p.btn_recover.isEnabled()
+    rec.sent.clear()
+    p._on_recover()
+    assert rec.sent == []
+    assert "没有可恢复" in p.status.text()
+
+
+def test_quick_recover_timeout_cancels_pending():
+    arm = _latched_arm()
+    p, rec = _page(arm=arm, st=make_state(flags=0x1200))
+    p.set_armed(True)
+    p._on_read_all()
+    p.set_active(True)
+    p._recover_pending = True
+    p._recover_deadline = 0.0
+    rec.sent.clear()
+    p._poll_tick()
+    assert p._recover_pending is False
+    assert "超时" in p.status.text()
+    assert rec.sent == []
+
+
+def _pending_recover_page(mode=None):
+    arm = _latched_arm()
+    p, rec = _page(arm=arm, st=make_state(flags=0x1200))
+    p.set_armed(True)
+    p._on_read_all()
+    p._recover_pending = True
+    p._recover_armed_ticks = 0
+    p._recover_deadline = 1e18
+    p._state = C.ContactState(phase=C.PHASE_ARMED, enabled=True)
+    if mode is not None:
+        p._mode = mode
+    return p, rec
+
+
+def test_quick_recover_waits_for_mode_frame():
+    p, _rec = _pending_recover_page(mode=None)
+    p._mode = None
+    p._maybe_continue_recover()
+    assert p._recover_pending is True
+    assert "无可恢复" not in p.status.text()
+
+
+def test_quick_recover_cancels_on_fault_block():
+    p, _rec = _pending_recover_page()
+    p.set_fault_blocked(True)
+    p._maybe_continue_recover()
+    p._maybe_continue_recover()
+    assert p._recover_pending is False
+    assert "故障" in p.status.text()
+
+
+def test_quick_recover_cancels_if_unlock_lost():
+    p, _rec = _pending_recover_page()
+    got = []
+    p.resume_req.connect(lambda: got.append(True))
+    p.set_armed(False)
+    p._maybe_continue_recover()
+    p._maybe_continue_recover()
+    assert p._recover_pending is False
+    assert got == []
+    assert "解锁" in p.status.text()
+
+
+def test_quick_recover_waits_on_nonfinite_dq():
+    p, _rec = _pending_recover_page()
+    st = make_state(flags=0x1200)
+    st.joints[0].dq = float("nan")
+    p._st = st
+    p._maybe_continue_recover()
+    assert p._recover_pending is True
+    assert p._recover_armed_ticks == 0
+    assert "静止" in p.status.text()
+
+
 def test_offline_blocks_operations():
     p, rec = _page(arm=_arm_with_state())
     p.set_online(False)

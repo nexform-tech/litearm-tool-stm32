@@ -101,6 +101,13 @@ class StatusStrip(QWidget):
         row.addSpacing(10)
         row.addWidget(static_label("帧率"))
         row.addWidget(self.fps_val)
+        row.addSpacing(10)
+        row.addWidget(static_label("STM32"))
+        self.health_val = mono_label(126, "—")
+        tr_tooltip(self.health_val,
+                   "STM32 健康快照摘要：正常/注意/过期；完整指标见 参数→诊断")
+        row.addWidget(self.health_val)
+        self._health_last = None
 
     def reset(self):
         self._last.clear()
@@ -112,14 +119,28 @@ class StatusStrip(QWidget):
         self.mode_lbl.setStyleSheet("")
         self.arm_lbl.setText("—")
         self.arm_lbl.setStyleSheet("")
-        for lb in (self.drops_val, self.fps_val):
+        for lb in (self.drops_val, self.fps_val, self.health_val):
             lb.setText("—")
+        self.health_val.setStyleSheet("")
+        self._health_last = None
 
     def retranslate(self):
         """切语言后重写"使能/失能"等状态词（值没变时 update_from 不会重写）。"""
         if self._last_args is not None:
             self._last.clear()
             self.update_from(*self._last_args)
+
+    def set_health(self, text: str, color: str = "#b0b0b0",
+                   tooltip: str = "") -> None:
+        """更新常驻 STM32 健康摘要；仅在变化时写控件，避免 20Hz 重绘闪烁。"""
+        key = (text, color, tooltip)
+        if key == self._health_last:
+            return
+        self._health_last = key
+        self.health_val.setText(text)
+        self.health_val.setStyleSheet(f"color:{color};font-weight:bold;")
+        if tooltip:
+            self.health_val.setToolTip(tooltip)
 
     def update_from(self, st, drops: int, fps: float):
         if st is None:

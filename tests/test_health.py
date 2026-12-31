@@ -18,6 +18,7 @@ import litearm as pa  # noqa: E402
 
 from litetool.health import (HealthMonitor, analyze, bus_state_from_psr,  # noqa: E402
                              wrap_delta)
+from litetool.health_poller import HealthPoller  # noqa: E402
 from litetool.gui.pages.diag_page import DiagPage  # noqa: E402
 from litetool import settings as settings_mod  # noqa: E402
 
@@ -122,43 +123,71 @@ def test_diag_page_health_display_and_temp():
     assert pg.health_vals["health_status"].text() == "未连接"
 
 
-def test_mainwindow_health_polling_gating_and_unsupported(monkeypatch):
+def test_health_poller_runs_independently_of_page_and_busy():
+    """轮询器不依赖诊断页可见或 SdkWorker.busy，运动等待期间也能出快照。"""
+    import threading
+    import time
+
+    arm = SimpleNamespace(get_health=lambda timeout=1.0: _snap())
+    got = []
+    poll = threading.Event()
+    busy = threading.Event()
+    busy.set()                                  # 模拟运动命令占住所有者线程
+    poller = HealthPoller(lambda: arm, lambda v, e: (got.append((v, e)), poll.set()),
+                          interval=0.05, timeout=0.2,
+                          should_poll=lambda: True)
+    try:
+        poller.start()
+        assert poll.wait(1.0), "poller 应独立于 busy 产出结果"
+        v, e = got[0]
+        assert e is None and v.loop_budget_cyc == 1600000
+    finally:
+        poller.stop()
+
+
+def test_mainwindow_health_result_updates_page_strip_and_unsupported():
     from litetool.gui.main_window import MainWindow
-    app = _app()
+    _app()
     w = MainWindow(settings_mod.Settings.load(None))
     try:
-        calls = []
-        w.worker.submit = lambda name, fn, cb=None: calls.append((name, fn, cb))
         w._connected = True
         w.pages["diag"].set_online(True)
-        w.current_page = lambda: w.pages["diag"]
-        w._health_next = 0.0
-        w._poll_health()
-        assert len(calls) == 1 and w._health_inflight
-        w._poll_health()
-        assert len(calls) == 1                  # 在途时不再排队
+        w._on_health_result((_snap(), None))
+        pg = w.pages["diag"]
+        assert pg.health_vals["cpu_load"].text() == "10.0% / 20.0%"
+        assert "正常" in w.strip.health_val.text()
+        assert "10.0%" in w.strip.health_val.text()
 
-        snap = _snap()
-        w._on_health_result(SimpleNamespace(ok=True, value=snap, error=None))
-        assert not w._health_inflight
-        assert w.pages["diag"].health_vals["cpu_load"].text() == "10.0% / 20.0%"
-
-        # 页面不可见时不轮询
-        w._health_next = 0.0
-        w.current_page = lambda: w.pages["overview"]
-        w._poll_health()
-        assert len(calls) == 1
-
-        # 旧固件不支持：只探测一次后停用并提示
-        w.current_page = lambda: w.pages["diag"]
-        w._health_next = 0.0
-        w._poll_health()
-        assert len(calls) == 2
         err = pa.UnsupportedByFirmwareError("no cmd", cmd=0x64, code=0)
-        w._on_health_result(SimpleNamespace(ok=False, value=None, error=err))
-        assert w.pages["diag"].health_unsupported
-        w._health_next = 0.0
-        w._poll_health()
-        assert len(calls) == 2                  # 不再轮询
+        w._on_health_result((None, err))
+        assert pg.health_unsupported
+        assert w.strip.health_val.text() == "不支持"
+        assert not w._should_poll_health()       # 旧固件不再轮询
     finally:
         w.close()
+
+
+def test_analyze_ik_duty_and_total_load():
+    snap = _snap(loop_last_cyc=160000, loop_max_cyc=160000,
+                 ik_avg_cyc=480000, ik_max_cyc=480000)
+    a = analyze(None, snap)
+    assert a.cpu_last_pct == pytest.approx(10.0)
+    assert a.ik_duty_avg_pct == pytest.approx(10.0)
+    assert a.total_load_pct == pytest.approx(20.0)
+    assert a.attention is False
+    a2 = analyze(None, _snap(loop_last_cyc=160000, loop_max_cyc=160000,
+                             ik_avg_cyc=4_800_000, ik_max_cyc=4_800_000))
+    assert a2.total_load_pct == pytest.approx(110.0)
+    assert a2.attention is True
+
+
+def test_inactive_ik_does_not_keep_attention():
+    snap = _snap(loop_last_cyc=160000, loop_max_cyc=160000,
+                 ik_avg_cyc=4_800_000, ik_max_cyc=4_800_000)
+    a_active = analyze(None, snap, ik_active=True)
+    assert a_active.total_load_pct == pytest.approx(110.0)
+    assert a_active.attention is True
+    a_idle = analyze(None, snap, ik_active=False)
+    assert a_idle.ik_duty_avg_pct == 0.0
+    assert a_idle.total_load_pct == pytest.approx(10.0)
+    assert a_idle.attention is False

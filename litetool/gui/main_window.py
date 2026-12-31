@@ -61,6 +61,8 @@ from litetool.gui.pages.scene_page import ScenePage
 from litetool.gui.pages.settings_page import SettingsPage
 from litetool.gui.pages.zerog_page import ZeroGPage
 from litetool.gui.widgets import LogPanel, NavList, StatusStrip
+from litetool.health_poller import HealthPoller
+from litetool.ik_load import IkLoadWorker
 from litetool.sdk_worker import SdkWorker, exit_zero_g_and_hold
 
 TICK_MS = 50          # 20Hz：状态条/表格刷新
@@ -102,9 +104,8 @@ class MainWindow(QMainWindow):
         self._speed_sync_pending = False
         self._speed_sync_prev_q = None
         self._speed_sync_still = 0
-        self._health_inflight = False
-        self._health_next = 0.0
         self._health_fail_logged = False
+        self._ik_load = None
         self._n = 0
         self._connected = False
         self._upgrading = False          # 固件升级中：连接/解锁一律禁用
@@ -154,6 +155,11 @@ class MainWindow(QMainWindow):
         self._ptimer = QTimer(self)
         self._ptimer.timeout.connect(self._tick_plot)
         self._ptimer.start(PLOT_MS)
+        self.health_poller = HealthPoller(
+            lambda: self.worker.arm,
+            self._emit_health_result,
+            should_poll=self._should_poll_health)
+        self.health_poller.start()
 
         self._log(i18n.tr("[INFO] LiteArm Tool STM32 —— 交互层经 litearm；"
                           "硬防护权威仍在固件"))
@@ -359,6 +365,7 @@ class MainWindow(QMainWindow):
         self.bridge.sig_online.connect(self._on_online)
         self.bridge.sig_reconnect.connect(self._on_reconnect)
         self.bridge.sig_health.connect(self._on_health_result)
+        self.bridge.sig_ik_load.connect(self._on_ik_load_event)
 
         m, j, c, z = (self.pages["machine"], self.pages["joint"],
                       self.pages["cart"], self.pages["zerog"])
@@ -403,6 +410,8 @@ class MainWindow(QMainWindow):
         c.stop_req.connect(self._on_stop_jog)
         z.zg.connect(self._on_zero_g)
         self.pages["diag"].bench_req.connect(self._on_bench)
+        self.pages["diag"].ik_load_start.connect(self._on_ik_load_start)
+        self.pages["diag"].ik_load_stop.connect(self._on_ik_load_stop)
         self.pages["params"].set_log(
             lambda m: self._log(m, category="parameter"))
         self.pages["params"].set_submit(self._submit)
@@ -439,7 +448,7 @@ class MainWindow(QMainWindow):
         if scroll is not None:
             self.stack.setCurrentWidget(scroll)
         if key == "diag":
-            self._health_next = 0.0
+            self.health_poller.poke()
 
     def _on_page_changed(self, key: str):
         if key == "overview":
@@ -482,6 +491,7 @@ class MainWindow(QMainWindow):
         self._apply_online(self._connected,
                            "" if self._connected else i18n.tr("未连接"))
         self.strip.retranslate()
+        self._sync_health_strip()
         self._render_estop()
         self._render_last_error()
         self._tick()
@@ -685,8 +695,9 @@ class MainWindow(QMainWindow):
         self._connected = onl
         # 固件调速器跨会话保持：每次连上都重新对齐一次整机页的值。
         self._speed_sync_pending = bool(onl)
-        self._health_next = 0.0
         self._health_fail_logged = False
+        if getattr(self, "health_poller", None) is not None:
+            self.health_poller.poke()
         self.btn_conn.setText(i18n.tr("断开") if onl else i18n.tr("连接"))
         if self._upgrading:
             self.btn_conn.setText(i18n.tr("连接"))
@@ -704,6 +715,8 @@ class MainWindow(QMainWindow):
             self.fw_lbl.setText(i18n.tr("固件: {version}", version=self.worker.firmware)
                                 if onl else i18n.tr("固件: —"))
         if not onl:
+            if self._ik_load is not None and self._ik_load.is_running():
+                self._ik_load.stop()
             self.strip.reset()
             # 断线必须回到锁定态 —— 否则重连后第一下手就是未确认的运动
             self._relock(i18n.tr("链路断开"))
@@ -1027,35 +1040,36 @@ class MainWindow(QMainWindow):
 
         self._sync_zero_g(st)
         self._apply_busy()
-        self._poll_health()
+        self._sync_health_strip()
 
-    def _poll_health(self):
-        """诊断页可见且在线时每秒静默拉一次健康快照（不写命令日志、不堆积任务）。"""
-        now = time.monotonic()
-        diag = self.pages["diag"]
-        if not self._connected or self.current_page() is not diag:
-            return
-        if diag.health_unsupported or self._health_inflight or self.worker.busy:
-            return
-        if now < self._health_next:
-            return
-        self._health_next = now + 1.0
-        self._health_inflight = True
-        self.worker.submit(i18n.tr("STM32 健康快照"),
-                           lambda arm: arm.get_health(),
-                           lambda res: self.bridge.sig_health.emit(res))
+    def _should_poll_health(self):
+        """后台健康轮询开关：在线且未升级、未确认旧固件不支持。"""
+        return bool(self._connected and self.worker.online and not self._upgrading
+                    and not self.pages["diag"].health_unsupported)
 
-    def _on_health_result(self, res):
-        self._health_inflight = False
-        if res is None or not self._connected:
+    def _emit_health_result(self, val, err):
+        """由后台 HealthPoller 线程调用：只发 Qt 信号，不直接碰控件。"""
+        self.bridge.sig_health.emit((val, err))
+
+    def _sync_health_strip(self):
+        diag = self.pages.get("diag")
+        strip = getattr(self, "strip", None)
+        if diag is None or strip is None:
             return
+        text, color, tip = diag.health_summary()
+        strip.set_health(text, color, tip)
+
+    def _on_health_result(self, payload):
+        if payload is None or not self._connected:
+            return
+        val, err = payload
         diag = self.pages["diag"]
         now = time.monotonic()
-        if res.ok:
+        if err is None:
             self._health_fail_logged = False
-            diag.set_health_snapshot(res.value, now)
+            diag.set_health_snapshot(val, now)
+            self._sync_health_strip()
             return
-        err = getattr(res, "error", None)
         code = getattr(err, "code", None)
         unsupported = isinstance(err, pa.UnsupportedByFirmwareError) or (
             isinstance(err, pa.CommandRejectedError) and code == 0)
@@ -1068,8 +1082,13 @@ class MainWindow(QMainWindow):
             diag.set_health_error(now, unsupported=False)
             if not self._health_fail_logged:
                 self._health_fail_logged = True
+                try:
+                    txt = pa.describe_exc(err, locale=i18n.sdk_locale()).title
+                except Exception:  # noqa: BLE001
+                    txt = i18n.safe_detail(str(err)) or i18n.tr("未预期错误")
                 self._log(i18n.tr(
-                    "[WARN] 读取 STM32 健康快照失败: {err}", err=res.text))
+                    "[WARN] 读取 STM32 健康快照失败: {err}", err=txt))
+        self._sync_health_strip()
 
     def _sync_zero_g(self, st):
         """零重力按钮以**实际**状态为准（固件可能因看门狗/急停自行退出）。"""
@@ -1738,6 +1757,63 @@ class MainWindow(QMainWindow):
                          lambda arm: exit_zero_g_and_hold(arm), self._after_simple)
 
     # ================= 诊断 =================
+    def _on_ik_load_start(self):
+        if not self._connected or self.worker.arm is None:
+            self._log(i18n.tr("[WARN] IK 负载测试：未连接"))
+            return
+        if self._ik_load is not None and self._ik_load.is_running():
+            return
+        st = self.worker.state
+        if st is not None and getattr(st, "enabled", False):
+            self._log(i18n.tr(
+                "[WARN] IK 负载测试：机械臂处于使能态；长耗时目标会暂时阻塞主循环"
+                "状态上报（控制拍仍运行），建议失能后做负载测试"))
+        worker = IkLoadWorker(
+            self.worker.arm, rate=100.0, timeout=1.0,
+            target_mode=self.pages["diag"].ik_target_mode(),
+            on_event=lambda ev: self.bridge.sig_ik_load.emit(ev))
+        self._ik_load = worker
+        self.pages["diag"].set_ik_load_running(True)
+        self._log(i18n.tr(
+            "[INFO] IK 100Hz 负载测试开始（仅调用固件 IK，不执行结果）"))
+        worker.start()
+
+    def _on_ik_load_stop(self):
+        if self._ik_load is not None and self._ik_load.is_running():
+            self._ik_load.stop()
+            self._log(i18n.tr("[INFO] IK 负载测试停止中…"))
+
+    def _on_ik_load_event(self, ev):
+        if not isinstance(ev, dict):
+            return
+        w = ev.get("worker")
+        if self._ik_load is not None and w is not None and w is not self._ik_load:
+            return                                  # 旧会话迟到事件
+        stats = ev.get("stats")
+        if stats is not None:
+            self.pages["diag"].update_ik_load(stats)
+        if not ev.get("done"):
+            return
+        self.pages["diag"].set_ik_load_running(False)
+        err = ev.get("error")
+        if err is not None:
+            try:
+                txt = pa.describe_exc(err, locale=i18n.sdk_locale()).title
+            except Exception:  # noqa: BLE001
+                txt = i18n.safe_detail(str(err)) or i18n.tr("未预期错误")
+            self.pages["diag"].set_ik_load_error(txt)
+            self._log(i18n.tr("[ERR] IK 负载测试失败: {err}", err=txt))
+        else:
+            self._log(i18n.tr(
+                "[OK] IK 负载测试结束: {n} 次 / {hz:.1f} Hz / 平均 {avg:.2f} ms / "
+                "最大 {mx:.2f} ms / 慢拍 {late}",
+                n=int(getattr(stats, "attempts", 0)),
+                hz=float(getattr(stats, "achieved_hz", 0.0)),
+                avg=float(getattr(stats, "lat_avg_ms", 0.0)),
+                mx=float(getattr(stats, "lat_max_ms", 0.0)),
+                late=int(getattr(stats, "late_periods", 0))))
+        self._ik_load = None
+
     def _on_bench(self):
         def done(res):
             if res.ok:
@@ -1771,6 +1847,15 @@ class MainWindow(QMainWindow):
                 return
         self._timer.stop()
         self._ptimer.stop()
+        try:
+            self.health_poller.stop()
+        except Exception:  # noqa: BLE001 - 退出不该被轮询线程卡住
+            pass
+        try:
+            if self._ik_load is not None:
+                self._ik_load.stop(join=True)
+        except Exception:  # noqa: BLE001 - 退出不该被 IK 线程卡住
+            pass
         self._cancel_contact_calib()
         self._cancel_aging()
         self._cancel_impedance()

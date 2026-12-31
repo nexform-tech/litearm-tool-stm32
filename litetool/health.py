@@ -60,11 +60,18 @@ class HealthAnalysis:
     ram_pct: Optional[float] = None
     log_pct: Optional[float] = None
     link_delta: int = 0
+    ik_duty_avg_pct: float = 0.0
+    ik_duty_max_pct: float = 0.0
+    total_load_pct: float = 0.0
     attention: bool = False
 
 
-def analyze(prev: Any, snap: Any) -> HealthAnalysis:
-    """对比上一次快照（None 表示首次），输出派生指标与注意标记。"""
+def analyze(prev: Any, snap: Any, *, ik_active: bool = True) -> HealthAnalysis:
+    """对比上一次快照（None 表示首次），输出派生指标与注意标记。
+
+    `ik_active=False` 时不把固件 IK 统计计入总负载/注意（固件窗口平均会保留
+    上一次测试的历史值，停止 IK 测试后不应让健康状态一直“注意”）。
+    """
     deltas: Dict[str, int] = {}
     for f in COUNTER_FIELDS:
         new = getattr(snap, f, 0)
@@ -87,9 +94,17 @@ def analyze(prev: Any, snap: Any) -> HealthAnalysis:
 
     link_delta = sum(deltas[f] for f in COUNTER_FIELDS
                      if f != "loop_overrun_cnt")
+    # 固件 IK 耗时（480MHz DWT cycle）按 100Hz（10ms=4.8M cycle）折算占空比；
+    # 估算总负载 = 控制拍负载（TIM3）+ IK 主循环占空比（两者时间不重叠可近似相加）。
+    ik_avg = int(getattr(snap, "ik_avg_cyc", 0) or 0) if ik_active else 0
+    ik_max = int(getattr(snap, "ik_max_cyc", 0) or 0) if ik_active else 0
+    ik_duty_avg = 100.0 * ik_avg / 4_800_000.0
+    ik_duty_max = 100.0 * ik_max / 4_800_000.0
+    total_load = cpu_last + ik_duty_avg
     attention = bool(
         deltas["loop_overrun_cnt"] > 0
         or cpu_last >= 80.0 or cpu_peak >= 95.0
+        or total_load >= 80.0
         or link_delta > 0
         or bus != "active"
         or (flash_pct is not None and flash_pct >= 85.0)
@@ -104,6 +119,9 @@ def analyze(prev: Any, snap: Any) -> HealthAnalysis:
         ram_pct=ram_pct,
         log_pct=log_pct,
         link_delta=link_delta,
+        ik_duty_avg_pct=ik_duty_avg,
+        ik_duty_max_pct=ik_duty_max,
+        total_load_pct=total_load,
         attention=attention,
     )
 
@@ -123,12 +141,12 @@ class HealthMonitor:
         self.failures = 0
         self.unsupported = False
 
-    def accept(self, snap: Any, now: float) -> HealthAnalysis:
+    def accept(self, snap: Any, now: float, *, ik_active: bool = True) -> HealthAnalysis:
         prev = self.prev
         if prev is not None and int(getattr(snap, "uptime_ticks", 0)) < int(
                 getattr(prev, "uptime_ticks", 0)):
             prev = None       # MCU 重启：累计计数从 0 重新开始
-        res = analyze(prev, snap)
+        res = analyze(prev, snap, ik_active=ik_active)
         self.prev = snap
         self.last_ok = now
         self.failures = 0

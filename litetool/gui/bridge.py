@@ -15,3 +15,4 @@ class GuiBridge(QObject):
     sig_reconnect = pyqtSignal(int, str)      # (第几次尝试, 说明)
     sig_imu = pyqtSignal(object)              # (ImuSample|None, 异常|None) 实时 IMU
     sig_health = pyqtSignal(object)           # TaskResult（健康快照静默轮询，不写命令日志）
+    sig_ik_load = pyqtSignal(object)          # IK 负载测试事件（后台线程 -> GUI 线程）

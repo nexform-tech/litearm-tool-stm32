@@ -60,7 +60,7 @@ GUI 主线程 ──submit(fn)──▶ 任务队列 ──▶ SdkWorker 线程 
 | | **运动限制** | 逐关节 `speed_limit/vel_max/acc_max/jerk`（0x0D/0x0E，RAM-only；重启回固件默认） |
 | | **安装方向** | 正装/侧装/倒装预设、base_rpy 与 gravity 向量读写（三道闸：读当前/失能/模长）；支持读板载 BMI088 IMU（`0x0F`/`0x59`，20 帧平均 + 静止判据）得到重力方向并填入 gravity（只读查询；下发/固化仍走原流程） |
 | | **调参指南** | 公式与符号映射、读前须知、"症状→建议参数"速查、可展开逐参数详解 |
-| | **诊断** | `KIN_BENCH` 自检、启动复位原因、链路计数（CRC / 队满 / CAN 失败 / 控制拍超预算 / 1.14.4 健康分账 rq/rpy/rdrop/raa4/cmu 与逐轴 rxs0..6）、错误码文案、诊断包 |
+| | **诊断** | **STM32 健康（固件 1.21.0+）**：诊断页在线且可见时 1Hz 静默拉取 `0x64` 只读快照，显示 CPU 控制拍负载/超预算、CAN/USB 丢包（累计+新增）、CAN 总线状态/错误事件、采集缓冲占用、Flash/RAM 静态占用与最高电机温度（仅观测，不替代固件保护）；`KIN_BENCH` 自检、启动复位原因、链路计数（CRC / 队满 / CAN 失败 / 控制拍超预算 / 1.14.4 健康分账 rq/rpy/rdrop/raa4/cmu 与逐轴 rxs0..6）、错误码文案、诊断包 |
 | | **授权** | 读设备授权记录（UID / 状态 / 客户号 / 签发日）；未激活设备可在线提交注册信息激活（`0x2F` / `0x3F`） |
 | | **固件升级** | USB DFU（`0483:DF11`）：选镜像并校验（版本 / 大小 / 地址范围 / SHA / 空洞），失能后进 ROM bootloader —— 或直接从已停在 bootloader 的板子起跑 —— 烧录并读回校验，进度 / 取消 / 结果 |
 | | **设置** | 界面语言：跟随系统 / 简体中文 / English；立即生效、无需重启，并按机器记住选择 |
@@ -126,6 +126,7 @@ SDK 侧是否还在；`tests/test_pages_sdk.py` 会盯住 UI 是否真的接到�
 | `log.start` / `stop` / `reader` / `capture` / `dump` | 采集页 |
 | `LogReader.total` / `wait_for` / `read_all` / `iter_chunks` / `samples` | 采集页 查进度 / 读回预览 / 采集全程 |
 | `diag.kin_bench` | 诊断页 [运行 KIN_BENCH 自检]（1.14.4 起补收第 3 帧 `LINKS`，旧 SDK/旧固件均兼容） |
+| `arm.get_health` | 诊断页「STM32 健康」1Hz 静默轮询（`0x64 -> 0x65`，固件 1.21.0+；旧固件提示升级后停用） |
 | `find_cdc_port` | 顶栏串口下拉（`litetool/ports.py` 另列全部候选口，板载 CDC 恒排最前） |
 
 ## 安全模型（重要）
@@ -357,6 +358,7 @@ python3 -m pytest          # 689 passed（全部离线，无需硬件）
 | `test_fault_display.py` | 旧固件 `fault_reason` 为空时的回退 |
 | `test_fault_page.py` | 故障页布局与 7 轴一屏 |
 | `test_diagnostics.py` | 错误码文案与诊断包 |
+| `test_health.py` | STM32 健康快照：增量/回绕/重启、占用率、诊断页显示、轮询门控与旧固件降级 |
 | `test_gui_smoke.py` | 构建与布局回归（导航 3 组 16 页、台架 1J、运动页默认锁定） |
 | `test_scene_model.py` | URDF 解析 / STL / FK；随包模型 9 links、7 关节、>10 万三角形 |
 | `test_scene_controller.py` | 100Hz 状态 → 60Hz 显示平滑（无台阶、长间隔直接对齐） |

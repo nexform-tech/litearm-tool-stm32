@@ -3632,3 +3632,97 @@ EN.update({
     '须先失能（使能中不能开启直通）': 'Disable motors first (cannot enable passthrough while enabled)',
     '急停锁存中，须先复位': 'E-stop latched; reset first',
 })
+
+EN.update({
+    '健康状态': 'Health',
+    '快照年龄': 'Snapshot age',
+    '控制拍负载（最近/峰值）': 'Control-loop load (last/peak)',
+    '超预算（累计/新增）': 'Overruns (total / delta)',
+    'CAN RX 丢帧 F0/F1': 'CAN RX lost F0/F1',
+    'CAN TX 失败（累计/新增）': 'CAN TX fail (total / delta)',
+    'USB 应答/TX 丢弃': 'USB reply/TX dropped',
+    'USB CRC / CAN 非法帧': 'USB CRC / CAN bad frames',
+    'CAN 总线状态': 'CAN bus state',
+    'CAN 错误事件 BO/EP/EW/PEA/PED': 'CAN error events BO/EP/EW/PEA/PED',
+    '运行时间': 'Uptime',
+    '采集缓冲占用': 'Capture buffer usage',
+    'Flash / RAM 静态占用': 'Flash / RAM static usage',
+    '最高电机温度': 'Max motor temperature',
+    'STM32 健康（0x64 只读快照）': 'STM32 health (0x64 read-only snapshot)',
+    '仅观测，不替代固件安全保护。进入本页且在线时每秒静默查询一次；累计计数器同时显示本次新增量（+N）。CPU 控制拍负载 = 耗时 ÷ 周期预算；温度取当前关节 t_mos/t_coil 最大值，电机温度告警沿用 85°C。': 'Observation only; it does not replace firmware safety protection. While this page is visible and online, the tool polls once per second silently; cumulative counters also show the per-poll delta (+N). CPU load = elapsed / loop budget; temperature is the max t_mos/t_coil of the current joints, using the 85°C motor-temperature alert.',
+    '固件不支持（需 1.21.0+）': 'Unsupported by firmware (requires 1.21.0+)',
+    '等待快照…': 'Waiting for snapshot…',
+    '已过期（无应答）': 'Stale (no reply)',
+    '注意': 'Attention',
+    '正常': 'Normal',
+    '正常 (Active)': 'Active',
+    '警告 (Error Warning)': 'Error Warning',
+    '被动错误 (Error Passive)': 'Error Passive',
+    '离线 (Bus-Off)': 'Bus-Off',
+    'STM32 健康快照': 'STM32 health snapshot',
+    '[WARN] 固件不支持 STM32 健康快照（0x64），请升级固件到 1.21.0+': '[WARN] Firmware does not support STM32 health snapshot (0x64); upgrade firmware to 1.21.0+',
+    '[WARN] 读取 STM32 健康快照失败: {err}': '[WARN] Failed to read STM32 health snapshot: {err}',
+})
+
+EN.update({
+    'STM32 健康：未连接': 'STM32 health: not connected',
+    '固件不支持 STM32 健康快照（0x64），请升级到 1.21.0+': 'Firmware does not support STM32 health snapshot (0x64); upgrade to 1.21.0+',
+    '等待': 'Waiting',
+    '等待健康快照…': 'Waiting for health snapshot…',
+    '过期': 'Stale',
+    '健康快照已过期（无应答）': 'Health snapshot is stale (no reply)',
+    '注意 {pct}': 'Attention {pct}',
+    '正常 {pct}': 'Normal {pct}',
+    'STM32 健康：{status} · CPU {last} / 峰值 {peak} · 详情见 参数→诊断': 'STM32 health: {status} · CPU {last} / peak {peak} · details: Parameters → Diagnostics',
+    'STM32 健康快照摘要：正常/注意/过期；完整指标见 参数→诊断': 'STM32 health summary: normal / attention / stale; full metrics under Parameters → Diagnostics',
+})
+
+EN.update({'不支持': 'Unsupported'})
+
+EN.update({
+    '仅观测，不替代固件安全保护。在线期间每 1 秒后台静默查询一次（不受页面切换/运动阻挡）；累计计数器同时显示本次新增量（+N）。CPU 控制拍负载 = 耗时 ÷ 周期预算；温度取当前关节 t_mos/t_coil 最大值，电机温度告警沿用 85°C。': 'Observation only; it does not replace firmware safety protection. While online, a background silent query runs once per second (not blocked by page switching or motion); cumulative counters also show the per-poll delta (+N). CPU load = elapsed / loop budget; temperature is the max t_mos/t_coil of the current joints, using the 85°C motor-temperature alert.',
+    '开始 IK 100Hz 测试': 'Start IK 100Hz test',
+    '停止 IK 测试': 'Stop IK test',
+    '持续按 100Hz 调用固件后台 IK（0x42），只统计速率/延迟/失败，不发送任何运动帧、不执行 IK 结果。\n目标位姿与种子在启动时取一次当前位姿/关节状态。': 'Calls firmware background IK (0x42) continuously at 100 Hz, recording rate/latency/failures only; sends no motion frames and does not execute IK results.\nTarget pose and seed are captured once at start from the current pose/joint state.',
+    '停止当前 IK 负载测试（最多等待一次在途请求返回）': 'Stop the current IK load test (waits up to one in-flight request)',
+    '速率 Hz（实际 / 目标）': 'Rate Hz (actual / target)',
+    '请求（成功 / 总数）': 'Requests (ok / total)',
+    '失败（IK / 忙 / 超时 / 其他）': 'Failures (IK / busy / timeout / other)',
+    '延迟 ms（平均 / 最大 / P95）': 'Latency ms (avg / max / P95)',
+    '周期落后次数': 'Late periods',
+    'IK 100Hz 负载测试（固件 0x42，结果不执行）': 'IK 100 Hz load test (firmware 0x42, results not executed)',
+    '只发送固件 IK 查询请求，不会下发任何运动帧。固件 IK 在后台主循环执行，负载以实际速率/延迟/忙/超时体现；运行期间请勿同时执行 move_p/笛卡尔规划（共用固件后台求解槽）。STM32 健康见上方分组与状态条。': 'Only firmware IK query requests are sent; no motion frames are issued. Firmware IK runs in the background main loop, so load shows up as actual rate / latency / busy / timeout; do not run move_p/Cartesian planning concurrently (shared background solver slot). See the STM32 health group above and the status strip.',
+    '失败: {err}': 'Failed: {err}',
+    '运行中': 'Running',
+    '未运行': 'Not running',
+    '[INFO] IK 100Hz 负载测试开始（仅调用固件 IK，不执行结果）': '[INFO] IK 100 Hz load test started (firmware IK only, results not executed)',
+    '[INFO] IK 负载测试停止中…': '[INFO] Stopping IK load test…',
+    '[WARN] IK 负载测试：未连接': '[WARN] IK load test: not connected',
+    '[ERR] IK 负载测试失败: {err}': '[ERR] IK load test failed: {err}',
+    '[OK] IK 负载测试结束: {n} 次 / {hz:.1f} Hz / 平均 {avg:.2f} ms / 最大 {mx:.2f} ms / 慢拍 {late}': '[OK] IK load test finished: {n} requests / {hz:.1f} Hz / avg {avg:.2f} ms / max {mx:.2f} ms / late {late}',
+})
+
+EN.update({
+    '当前位姿（基线）': 'Current pose (baseline)',
+    '小扰动（目标每拍变化）': 'Small perturbation (target changes every tick)',
+    '大扰动（压力）': 'Large perturbation (stress)',
+    '当前位姿：目标=当前 TCP，IK 求解最简单（基线）。\n小扰动：目标位姿每拍按圆周/正弦偏移 ±3cm / ±0.08rad（更接近真实跟踪负载）。\n大扰动：±10cm / ±0.30rad（压力测试，可能部分目标不可达/变慢）。': 'Current pose: target = current TCP, simplest IK solve (baseline).\nSmall: target pose oscillates by a circle/sine ±3 cm / ±0.08 rad every tick (closer to real tracking load).\nLarge: ±10 cm / ±0.30 rad (stress; some targets may be unreachable or slow).',
+    '固件 IK 耗时 µs（平均 / 最大）': 'Firmware IK time µs (avg / max)',
+    'IK 占空比 %（平均 / 最大）': 'IK duty % (avg / max)',
+    '估算总负载（控制拍 + IK）': 'Estimated total load (control loop + IK)',
+    '目标': 'Target',
+    '只发送固件 IK 查询请求，不会下发任何运动帧。固件 IK 在后台主循环执行；固件 DWT 周期统计给出真实求解耗时与占空比（= 耗时 ÷ 10ms 周期），估算总负载 = 控制拍负载 + IK 平均占空比（老化轨迹可代表下发/控制环负载）。运行期间请勿同时执行 move_p/笛卡尔规划（共用固件后台求解槽）。': 'Only firmware IK query requests are sent; no motion frames are issued. Firmware IK runs in the background main loop; firmware DWT cycle stats give real solve time and duty (= time / 10 ms period), and estimated total load = control-loop load + IK average duty (the aging trajectory represents the downlink/control-loop load). Do not run move_p/Cartesian planning concurrently (shared background solver slot).',
+})
+
+EN.update({
+    '估算总负载（控制拍 + IK）': 'Estimated total load (control loop + IK)',
+    'STM32 健康：{status} · 总负载 {total}（控制 {ctrl} + IK {ik}） · 控制拍峰值 {peak} · 详情见 参数→诊断': 'STM32 health: {status} · total load {total} (control {ctrl} + IK {ik}) · control peak {peak} · details: Parameters → Diagnostics',
+})
+
+EN.update({
+    '{total}%（控制拍 {ctrl}% + IK {ik}%）': '{total}% (control loop {ctrl}% + IK {ik}%)',
+})
+
+EN.update({
+    '[WARN] IK 负载测试：机械臂处于使能态；长耗时目标会暂时阻塞主循环状态上报（控制拍仍运行），建议失能后做负载测试': '[WARN] IK load test: arm is enabled; slow IK targets temporarily block main-loop status reporting (the control loop keeps running); disable the arm before load testing',
+})

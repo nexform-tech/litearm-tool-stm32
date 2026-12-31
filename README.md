@@ -66,7 +66,7 @@ three navigation groups on the left + a collapsible log at the bottom.
 | | **Motion limits** | Per-joint `speed_limit / vel_max / acc_max / jerk` (`0x0D/0x0E`, RAM-only; reboot restores firmware defaults) |
 | | **Installation** | Presets for upright / inverted / side mount plus base_rpy and gravity vector read/write (three gates: read current / disarmed / magnitude); reads the onboard BMI088 IMU (`0x0F`/`0x59`, 20-frame average + stationary check) for the gravity direction and fills the gravity vector (read-only query; apply/persist still follows the normal flow) |
 | | **Tuning guide** | Formulas and symbol mapping, read-before-you-start notes, symptom→parameter quick table, expandable per-parameter details |
-| | **Diagnostics** | `KIN_BENCH` self-test, reset reason, link counters (CRC / queue full / CAN failures / control-tick overruns / 1.14.4 health accounting rq/rpy/rdrop/raa4/cmu and per-axis rxs0..6), error-code text, diagnostics bundle |
+| | **Diagnostics** | **STM32 health (firmware 1.21.0+)**: while this page is visible and online, polls the read-only `0x64` snapshot at 1 Hz and shows CPU control-loop load/overruns, CAN/USB drops (total + delta), CAN bus state/error events, capture-buffer usage, static Flash/RAM usage and max motor temperature (observation only; does not replace firmware protection); `KIN_BENCH` self-test, reset reason, link counters (CRC / queue full / CAN failures / control-tick overruns / 1.14.4 health accounting rq/rpy/rdrop/raa4/cmu and per-axis rxs0..6), error-code text, diagnostics bundle |
 | | **Activation** | Read the device license record (UID / state / customer id / issue date); online registration to activate an unactivated arm (`0x2F` / `0x3F`) |
 | | **Firmware upgrade** | USB DFU (`0483:DF11`): pick and inspect an image (version / size / address range / SHA / holes), disarm and enter the ROM bootloader — or start from a board already sitting in it — flash with read-back verification, progress / cancel / result |
 | | **Settings** | Interface language: follow the system / 简体中文 / English; applies immediately without restart and is remembered per machine |
@@ -137,6 +137,7 @@ whether the UI is actually wired to it).
 | `log.start` / `stop` / `reader` / `capture` / `dump` | Capture page |
 | `LogReader.total` / `wait_for` / `read_all` / `iter_chunks` / `samples` | Capture page progress / read-back preview / full capture |
 | `diag.kin_bench` | Diagnostics page [Run KIN_BENCH self-test] (collects the 1.14.4 third `LINKS` frame; compatible with old SDK/firmware) |
+| `arm.get_health` | Diagnostics page "STM32 health" 1 Hz silent poll (`0x64 -> 0x65`, firmware 1.21.0+; old firmware shows an upgrade hint and stops polling) |
 | `find_cdc_port` | Top-bar port drop-down (`litetool/ports.py` also lists every candidate; the onboard CDC port is always first) |
 
 ## Safety model (important)
@@ -405,6 +406,7 @@ python3 -m pytest          # 689 passed (all offline, no hardware required)
 | `test_fault_display.py` | Fallback when an older firmware leaves `fault_reason` empty |
 | `test_fault_page.py` | Faults-page layout and all 7 axes on one screen |
 | `test_diagnostics.py` | Error-code text and the diagnostics bundle |
+| `test_health.py` | STM32 health snapshot: deltas/wrap/restart, utilization, diagnostics-page display, polling gates and old-firmware fallback |
 | `test_gui_smoke.py` | Build and layout regression (3 navigation groups, 16 pages, 1J bench, motion pages locked by default) |
 | `test_scene_model.py` | URDF parse / STL / FK; vendored model has 9 links, 7 joints, >100k triangles |
 | `test_scene_controller.py` | 100 Hz state → 60 Hz display smoothing (no steps; long gaps snap) |

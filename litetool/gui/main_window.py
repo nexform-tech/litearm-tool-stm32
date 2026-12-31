@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import sys
+import time
 
 from PyQt5.QtCore import QLocale, QTimer, Qt
 from PyQt5.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame,
@@ -101,6 +102,9 @@ class MainWindow(QMainWindow):
         self._speed_sync_pending = False
         self._speed_sync_prev_q = None
         self._speed_sync_still = 0
+        self._health_inflight = False
+        self._health_next = 0.0
+        self._health_fail_logged = False
         self._n = 0
         self._connected = False
         self._upgrading = False          # 固件升级中：连接/解锁一律禁用
@@ -354,6 +358,7 @@ class MainWindow(QMainWindow):
         self.bridge.sig_task.connect(self._on_task)
         self.bridge.sig_online.connect(self._on_online)
         self.bridge.sig_reconnect.connect(self._on_reconnect)
+        self.bridge.sig_health.connect(self._on_health_result)
 
         m, j, c, z = (self.pages["machine"], self.pages["joint"],
                       self.pages["cart"], self.pages["zerog"])
@@ -433,6 +438,8 @@ class MainWindow(QMainWindow):
         scroll = self.scrolls.get(key)
         if scroll is not None:
             self.stack.setCurrentWidget(scroll)
+        if key == "diag":
+            self._health_next = 0.0
 
     def _on_page_changed(self, key: str):
         if key == "overview":
@@ -678,6 +685,8 @@ class MainWindow(QMainWindow):
         self._connected = onl
         # 固件调速器跨会话保持：每次连上都重新对齐一次整机页的值。
         self._speed_sync_pending = bool(onl)
+        self._health_next = 0.0
+        self._health_fail_logged = False
         self.btn_conn.setText(i18n.tr("断开") if onl else i18n.tr("连接"))
         if self._upgrading:
             self.btn_conn.setText(i18n.tr("连接"))
@@ -970,6 +979,7 @@ class MainWindow(QMainWindow):
         self.pages["contact_calib"].update_from(st)
         self.pages["aging"].update_from(st)
         self.pages["impedance"].update_from(st)
+        self.pages["diag"].update_from(st)
         # 事件历史：只记**新出现**的 (轴, 原因)；清故障后快照随之清空
         detail = self._fault_detail
         cur = set(getattr(detail, "fault_reasons", []) or []) if detail else \
@@ -1017,6 +1027,49 @@ class MainWindow(QMainWindow):
 
         self._sync_zero_g(st)
         self._apply_busy()
+        self._poll_health()
+
+    def _poll_health(self):
+        """诊断页可见且在线时每秒静默拉一次健康快照（不写命令日志、不堆积任务）。"""
+        now = time.monotonic()
+        diag = self.pages["diag"]
+        if not self._connected or self.current_page() is not diag:
+            return
+        if diag.health_unsupported or self._health_inflight or self.worker.busy:
+            return
+        if now < self._health_next:
+            return
+        self._health_next = now + 1.0
+        self._health_inflight = True
+        self.worker.submit(i18n.tr("STM32 健康快照"),
+                           lambda arm: arm.get_health(),
+                           lambda res: self.bridge.sig_health.emit(res))
+
+    def _on_health_result(self, res):
+        self._health_inflight = False
+        if res is None or not self._connected:
+            return
+        diag = self.pages["diag"]
+        now = time.monotonic()
+        if res.ok:
+            self._health_fail_logged = False
+            diag.set_health_snapshot(res.value, now)
+            return
+        err = getattr(res, "error", None)
+        code = getattr(err, "code", None)
+        unsupported = isinstance(err, pa.UnsupportedByFirmwareError) or (
+            isinstance(err, pa.CommandRejectedError) and code == 0)
+        if unsupported:
+            if not diag.health_unsupported:
+                self._log(i18n.tr(
+                    "[WARN] 固件不支持 STM32 健康快照（0x64），请升级固件到 1.21.0+"))
+            diag.set_health_error(now, unsupported=True)
+        else:
+            diag.set_health_error(now, unsupported=False)
+            if not self._health_fail_logged:
+                self._health_fail_logged = True
+                self._log(i18n.tr(
+                    "[WARN] 读取 STM32 健康快照失败: {err}", err=res.text))
 
     def _sync_zero_g(self, st):
         """零重力按钮以**实际**状态为准（固件可能因看门狗/急停自行退出）。"""
